@@ -1,0 +1,276 @@
+name: Publish bootable Bedrock ISO
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/iso-release.yml'
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: 'Successful Bedrock verification run ID on main'
+        required: true
+        type: string
+      version:
+        description: 'New prerelease tag (e.g. v0.1.0-alpha.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: bedrock-iso-release
+  cancel-in-progress: false
+
+jobs:
+  iso:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: ${{ inputs.source_run || '50476557667' }}
+      VERSION: ${{ inputs.version || 'v0.1.0-alpha.2' }}
+    steps:
+      - name: Verify source artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > source.json
+          jq -e --arg repo "$GH_REPO" '
+            .name == "Bedrock verification" and .head_branch == "main" and
+            .status == "completed" and .conclusion == "success" and
+            (.event == "push" or .event == "workflow_dispatch") and
+            ((.head_repository.full_name | ascii_downcase) == ($repo | ascii_downcase))
+          ' source.json >/dev/null
+          sha="$(jq -r .head_sha source.json)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          status="$(gh api "repos/$GH_REPO/compare/$sha...main" --jq .status)"
+          [[ "$status" == "ahead" || "$status" == "identical" ]]
+          if gh release view "$VERSION" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing release"; exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "Refusing to reuse existing tag"; exit 1
+          fi
+          echo "SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          mkdir -p usb iso-tree/EFI support dist
+          gh run download "$SOURCE_RUN" --repo "$GH_REPO" --name bedrock-qwen-bootable-usb --dir usb
+          (cd usb && sha256sum -c SHA256SUMS)
+          test "$(stat -c %s usb/bedrock-qwen-x86_64.img)" = 805306368
+
+      - name: Install ISO tools and emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso dosfstools mtools qemu-system-x86 ovmf
+          python3 -m venv .venv
+          .venv/bin/pip install 'tokenizers>=0.20,<1'
+
+      - name: Construct a UEFI El Torito ISO with the full Qwen model
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Extract only the known, tested EFI partition's files. The new FAT
+          # image is an independent volume with no GPT/hidden-sector offset.
+          volume="usb/bedrock-qwen-x86_64.img@@1048576"
+          mcopy -i "$volume" ::/EFI/BOOT/BOOTX64.EFI support/BOOTX64.EFI
+          mcopy -i "$volume" ::/EFI/BOOT/QWEN.BRQ QWEN.BRQ
+          test "$(stat -c %s QWEN.BRQ)" = 496088072
+          python3 - <<'PY'
+          import pathlib
+          with pathlib.Path("QWEN.BRQ").open("rb") as f:
+              assert f.read(8) == b"BRQ1\x00\x00\x00\x00"
+          PY
+          truncate -s 520M iso-tree/EFI/boot.img
+          mkfs.fat -F 32 -n BEDROCK iso-tree/EFI/boot.img
+          mmd -i iso-tree/EFI/boot.img ::/EFI ::/EFI/BOOT
+          mcopy -i iso-tree/EFI/boot.img support/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+          mcopy -i iso-tree/EFI/boot.img QWEN.BRQ ::/EFI/BOOT/QWEN.BRQ
+          # Independently round-trip the copied model to verify its SHA-256.
+          mcopy -i iso-tree/EFI/boot.img ::/EFI/BOOT/QWEN.BRQ verify.brq
+          cmp QWEN.BRQ verify.brq
+          rm verify.brq
+          cp usb/QWEN-LICENSE usb/BEDROCK-LICENSE iso-tree/
+          cp usb/tokenizer.json usb/QWEN-LICENSE usb/BEDROCK-LICENSE support/
+          iso="dist/Bedrock-$VERSION-x86_64-Qwen.iso"
+          xorriso -as mkisofs -V BEDROCK -R -J -e EFI/boot.img -no-emul-boot -o "$iso" iso-tree
+          # For an EFI El Torito image >32 MiB, UEFI defines sector count 0/1
+          # as extending to end of media. Validate the catalog and explicitly
+          # set count 0 if the authoring tool encoded a truncated 16-bit size.
+          ISO_PATH="$iso" python3 - <<'PY'
+          import os, struct, pathlib
+          p = pathlib.Path(os.environ["ISO_PATH"])
+          with p.open("r+b") as f:
+              catalog_lba = None
+              for s in range(16,64):
+                  f.seek(s * 2048)
+                  d = f.read(2048)
+                  if d[0] == 0 and d[1:6] == b"CD001" and d[7:39].rstrip(b"\x00 ") == b"EL TORITO SPECIFICATION":
+                      catalog_lba = struct.unpack_from("<I",d,71)[0]
+                      break
+                  if d[0] == 255:
+                      break
+              assert catalog_lba, "El Torito boot catalog not found"
+              f.seek(catalog_lba * 2048)
+              catalog = f.read(2048)
+              assert catalog[0] == 1 and catalog[1] == 0xEF and catalog[30:32] == b"\x55\xaa", "incorrect EFI validation entry"
+              assert sum(struct.unpack("<16H", catalog[:32])) % 65536 == 0, "invalid validation checksum"
+              e = catalog[32:64]
+              assert e[0] == 0x88 and e[1] == 0, "not bootable/no-emulation"
+              sectors = struct.unpack_from("<H", e, 6)[0]
+              image_lba = struct.unpack_from("<I", e, 8)[0]
+              assert image_lba > 0
+              assert image_lba*2048 + 520*1024*1024 <= p.stat().st_size, "truncated EFI image"
+              if sectors not in (0,1):
+                  f.seek(catalog_lba*2048+32+6)
+                  f.write(b"\x00\x00")
+                  sectors=0
+              f.seek(image_lba*2048+82)
+              assert f.read(8) == b"FAT32   ", "boot image is not FAT32"
+              print("ISO_EL_TORITO_VERIFIED", {"catalog_lba":catalog_lba,"image_lba":image_lba,"sector_count":sectors,"platform":"UEFI x86-64"})
+          PY
+          xorriso -indev "$iso" -report_el_torito plain 2>&1 | tee support/el-torito.txt
+          sha256sum QWEN.BRQ support/BOOTX64.EFI > support/payload-sha256.txt
+
+      - name: Boot the ISO as an optical disc and execute real Qwen inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+          cat > test_iso.py <<'PY'
+          import json, os, pathlib, re, selectors, shutil, subprocess, sys, time
+          from tokenizers import Tokenizer
+          root = pathlib.Path.cwd()
+          iso = root / "dist" / ("Bedrock-" + os.environ["VERSION"] + "-x86_64-Qwen.iso")
+          paths = [pathlib.Path("/usr/share/OVMF"),pathlib.Path("/usr/share/edk2/ovmf"),pathlib.Path("/usr/share/edk2/x64"),pathlib.Path("/usr/share/ovmf")]
+          pairs = [(d / ("OVMF_CODE"+s+".fd"),d / ("OVMF_VARS"+s+".fd")) for d in paths for s in ("_4M","")]
+          code, vars = next((c,v) for c,v in pairs if c.is_file() and v.is_file())
+          tokenizer = Tokenizer.from_file(str(root/"support/tokenizer.json"))
+          prompt = "What is 2 + 2? Answer with a number."
+          ids = tokenizer.encode("<|im_start|>user\n"+prompt+"<|im_end|>\n<|im_start|>assistant\n",add_special_tokens=False).ids
+          assert len(ids)+8<=64
+          marker=b"bedrock> "
+          def test(accel):
+              private_vars=root/"private-vars.fd"
+              shutil.copyfile(vars, private_vars)
+              argv=["qemu-system-x86_64","-machine","q35","-m","2048","-accel",accel,"-cpu","host" if accel=="kvm" else "max",
+                    "-drive",f"if=pflash,format=raw,readonly=on,file={code}",
+                    "-drive",f"if=pflash,format=raw,file={private_vars}",
+                    "-drive",f"media=cdrom,format=raw,readonly=on,file={iso}","-boot","order=d,strict=on",
+                    "-display","none","-serial","stdio","-monitor","none","-net","none","-no-reboot"]
+              # The guest has ONLY an optical disk, no USB/HDD and no model
+              # fw_cfg injection. Inference must use the EFI filesystem.
+              with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as proc, selectors.DefaultSelector() as sel:
+                  sel.register(proc.stdout,selectors.EVENT_READ)
+                  buf=bytearray()
+                  def read(timeout):
+                      deadline=time.monotonic()+timeout
+                      while marker not in buf:
+                          remain=deadline-time.monotonic()
+                          if remain<=0 or not sel.select(remain):
+                              raise TimeoutError("guest prompt not received")
+                          chunk=os.read(proc.stdout.fileno(),4096)
+                          if not chunk:
+                              raise RuntimeError("QEMU exited early")
+                          buf.extend(chunk);sys.stdout.buffer.write(chunk);sys.stdout.flush()
+                      n=buf.index(marker)+len(marker)
+                      out=bytes(buf[:n]);del buf[:n]
+                      return out
+                  try:
+                      boot=read(240 if accel=="kvm" else 480)
+                      assert b"source=uefi-filesystem" in boot, "model source is not ISO filesystem"
+                      assert b"OK boot-services-exited" in boot
+                      assert b"OK qwen-boot-self-test=passed" in boot
+                      start=time.monotonic()
+                      proc.stdin.write(("generate 8 "+" ".join(map(str,ids))+"\n").encode())
+                      proc.stdin.flush()
+                      response=read(480)
+                      tokens=[int(t) for t in re.findall(rb"OK token=(\d+)",response)]
+                      count=re.search(rb"OK generation-done count=(\d+)",response)
+                      assert b"ERR " not in response and count and int(count[1])==len(tokens) and 0<len(tokens)<=8
+                      reply=tokenizer.decode(tokens,skip_special_tokens=True).strip()
+                      assert reply=="4",reply
+                      result={"passed":True,"boot_medium":"UEFI El Torito optical ISO (only attached boot medium)","model_transport":"uefi-filesystem","boot_services_exited":True,"qwen_boot_self_test":"passed","prompt":prompt,"reply":reply,"generated_tokens":tokens,"generation_seconds":round(time.monotonic()-start,3),"acceleration":accel}
+                      (root/"support/iso-test-results.json").write_text(json.dumps(result,indent=2)+"\n")
+                      print("ISO_TEST_RESULT:",json.dumps(result),flush=True)
+                  finally:
+                      if proc.poll() is None:
+                          proc.terminate()
+                          try: proc.wait(timeout=10)
+                          except subprocess.TimeoutExpired: proc.kill();proc.wait()
+          if pathlib.Path("/dev/kvm").exists():
+              try: test("kvm")
+              except TimeoutError:
+                  print("KVM timed out; retry once using TCG with fresh firmware variables",flush=True)
+                  test("tcg")
+          else: test("tcg")
+          PY
+          .venv/bin/python test_iso.py
+
+      - name: Upload ISO test artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-bootable-iso
+          path: |
+            dist/*.iso
+            support/iso-test-results.json
+            support/el-torito.txt
+          compression-level: 1
+          if-no-files-found: error
+
+      - name: Publish versioned ISO prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > support/TEST-ISO.md <<'EOF'
+          # Bedrock UEFI ISO (virtual optical disc)
+
+          Mount the .iso directly in VirtualBox, VMware or QEMU as a virtual CD/DVD.
+          Create a 64-bit VM with 2–4 GB RAM, EFI enabled and Secure Boot disabled.
+          No virtual hard disk or USB conversion is needed; set optical drive first.
+          Qwen is included. Boot the ISO and look for QWEN TEST 2+2=4 PASS or
+          inspect the serial console. A compatible COM1 serial port and a
+          companion gateway are required for arbitrary prompts.
+          Physical hardware, VirtualBox and VMware have not been verified.
+          The release ISO was verified using QEMU and OVMF. CPU inference only.
+          Do not flash this optical ISO to a physical USB drive; use the separately
+          released raw GPT/FAT32 USB image for that purpose.
+          EOF
+          printf 'Version: %s\nTested firmware source: %s\nSource verification run: %s\nISO verification run: %s\n' "$VERSION" "$SOURCE_SHA" "$SOURCE_RUN" "$GITHUB_RUN_ID" > support/BUILD-INFO.txt
+          (cd support && zip -9 -q -r "../dist/Bedrock-$VERSION-ISO-support.zip" .)
+          (cd dist && sha256sum *.iso *.zip > SHA256SUMS)
+          cat > notes.md <<EOF
+          # Bedrock $VERSION — bootable virtual CD/DVD
+
+          Download the **.iso** directly and mount it in the VM's optical drive.
+          This is an actual UEFI El Torito ISO, not a renamed disk IMG, and it
+          includes Qwen2.5-0.5B-Instruct. The EFI image and model were taken from
+          the successful main verification run; only the media packaging differs
+          from the first test release.
+
+          ## Tested
+          - QEMU/OVMF boot from the ISO as the only attached boot medium.
+          - EFI filesystem model loading, ExitBootServices, boot arithmetic self-test.
+          - Actual guest generated the answer 4 to "What is 2 + 2?"
+          - Main [verification](https://github.com/$GH_REPO/actions/runs/$SOURCE_RUN)
+            and [ISO verification](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID).
+
+          ## Virtual machine configuration
+          - x86-64, 2–4 GB RAM, UEFI enabled, Secure Boot disabled.
+          - Mount the ISO in the CD/DVD drive and boot optical media first.
+          - No existing virtual disk or conversion is needed.
+          - COM1 serial link and companion gateway needed for arbitrary prompts.
+
+          QEMU is tested; VirtualBox, VMware and physical hardware remain unverified.
+          CPU inference only; no native keyboard or guest networking.
+          For USB boot use the [raw IMG release](https://github.com/$GH_REPO/releases/tag/v0.1.0-alpha.1).
+
+          Firmware source: $SOURCE_SHA
+          EOF
+          gh release create "$VERSION" dist/* --repo "$GH_REPO" --target "$SOURCE_SHA" \
+            --title "Bedrock $VERSION — bootable Qwen ISO" --prerelease --latest=false --notes-file notes.md
+          gh release view "$VERSION" --repo "$GH_REPO" --json url,tagName,isPrerelease,isDraft,assets | tee release.json
+          jq -e '.isPrerelease == true and .isDraft == false and (.assets | length) == 3' release.json >/dev/null
