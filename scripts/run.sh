@@ -59,20 +59,8 @@ if [[ -n "${BEDROCK_QWEN:-}" ]]; then
     case "${BEDROCK_MODEL_TRANSPORT:-fwcfg}" in
         fwcfg) model_args=(-fw_cfg "name=opt/bedrock/qwen,file=$BEDROCK_QWEN") ;;
         esp)
-            # A real GPT/FAT32 boot volume, not a host-side fw_cfg payload.
-            for tool in sgdisk mkfs.fat mmd mcopy; do
-                command -v "$tool" >/dev/null || { echo "Install gdisk, dosfstools and mtools." >&2; exit 1; }
-            done
-            image=target/model-esp.img
-            rm -f "$image"
-            truncate -s 768M "$image"
-            sgdisk --new=1:2048:1502047 --typecode=1:ef00 --change-name=1:BEDROCK "$image"
-            mkfs.fat -F 32 --offset=2048 -h 2048 "$image" 750000
-            volume="$image@@1048576"
-            mmd -i "$volume" ::/EFI ::/EFI/BOOT
-            mcopy -i "$volume" target/esp/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
-            mcopy -i "$volume" "$BEDROCK_QWEN" ::/EFI/BOOT/QWEN.BRQ
-            disk_args=(-drive "format=raw,file=$image")
+            bash scripts/build_usb.sh "$BEDROCK_QWEN"
+            disk_args=(-drive "format=raw,snapshot=on,file=target/model-esp.img")
             ;;
         *) echo "BEDROCK_MODEL_TRANSPORT must be fwcfg or esp." >&2; exit 2 ;;
     esac

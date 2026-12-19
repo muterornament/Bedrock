@@ -66,6 +66,7 @@ def exercise(vga, expected_vendor, required_gop):
             require(gpu, "gpu-compute=unavailable")
             display = request("display")
             if required_gop:
+                require(boot, "OK status-screen=drawn")
                 require(display, "display=uefi-gop")
                 require(display, "blt-probe=passed")
             else:

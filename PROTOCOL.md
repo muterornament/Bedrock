@@ -70,3 +70,8 @@ This early-stage service is designed for controlled local development.
 No authentication, encryption, interrupt-driven I/O, rate limiting,
 persistent storage or isolation is implemented. Do not deploy it as an
 internet-accessible inference server.
+
+
+The companion HTTPS gateway described in [API.md](API.md) authenticates and
+encrypts API requests and exposes a separate opt-in task worker. BRP1 itself
+remains a trusted local serial link and must not be exposed to the internet.

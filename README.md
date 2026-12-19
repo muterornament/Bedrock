@@ -23,6 +23,15 @@ NVIDIA, AMD, Intel and other adapters can be identified, but GOP does not
 provide GPU compute. See [HARDWARE.md](HARDWARE.md) for supported discovery,
 commands, the QEMU hardware test and the native compute roadmap.
 
+## Physical boot media and secured API
+The CI push job produces a tested raw USB disk image containing the EFI
+executable and full Qwen model. See [BOOT_USB.md](BOOT_USB.md) for flashing,
+requirements, and visible boot-time Qwen arithmetic self-test. Physical
+hardware is not yet validated. A companion HTTPS gateway with optional
+loopback-only mode, required mTLS for remote binding, model/task token scopes
+and rootless sandbox workers is documented in [API.md](API.md). It is not a
+native Bedrock network stack; guest inference is still bare-metal.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.

@@ -5,6 +5,7 @@ mod serial;
 mod fwcfg;
 mod firmware_hw;
 mod firmware_model;
+mod status_screen;
 mod uefi;
 
 use bedrock::{
@@ -65,7 +66,31 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         }
         Err(error) => { let _ = writeln!(uart, "ERR llm-model {:?}", error); None }
     });
+    // A real deterministic inference check also gives a visible result on
+    // systems without an accessible serial connector.
+    let self_test = llm.as_ref().map(|model| {
+        let passed = qwen_boot_self_test(model);
+        let _ = writeln!(uart,"OK qwen-boot-self-test={}",if passed {"passed"} else {"failed"});
+        passed
+    });
+    let visible = status_screen::show(hw.display,self_test);
+    let _ = writeln!(uart,"OK status-screen={}",if visible {"drawn"} else {"unavailable"});
     server(uart, memory, llm.as_ref(), &hw)
+}
+
+// Tokenized Qwen chat prompt: What is 2 + 2? Answer with a number.
+// Run the actual transformer and verify the greedy token for "4" and EOS.
+fn qwen_boot_self_test(model: &Qwen<'_>) -> bool {
+    let ids = [151644,872,198,3838,374,220,17,488,220,17,30,21806,448,264,1372,13,151645,198,151644,77091,198];
+    let scratch = unsafe { &mut *ptr::addr_of_mut!(LLM_SCRATCH) };
+    let mut last = None;
+    for (pos,token) in ids.iter().enumerate() {
+        match model.forward(*token,pos,scratch,pos+1==ids.len()) {
+            Ok(t)=>last=t, Err(_)=>return false,
+        }
+    }
+    if last != Some(19) {return false;}
+    matches!(model.forward(19,ids.len(),scratch,true),Ok(Some(t)) if qwen::is_stop(t))
 }
 
 fn fwcfg_available() -> bool {

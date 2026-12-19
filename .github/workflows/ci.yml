@@ -23,7 +23,7 @@ jobs:
         run: rustup target add x86_64-unknown-uefi
       - name: Test shared Rust library
         run: cargo test --locked --lib --target x86_64-unknown-linux-gnu
-      - name: Test converter
+      - name: Test converter and gateway validation
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Build and exercise UEFI image
         run: python3 tests/smoke.py
@@ -71,6 +71,38 @@ jobs:
             .venv/bin/python tests/qwen_boot.py --suite
             .venv/bin/python tests/qwen_boot.py --transport esp --prompt 'What is 2 + 2? Answer with a number.' --expect 4 --output target/qwen-esp-reply.json
           fi
+      - name: Verify actual Qwen completion through HTTPS with mutual TLS
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            export BEDROCK_ACCEL=kvm
+          fi
+          .venv/bin/python tests/gateway_boot.py
+      - name: Prepare tested USB image and checksums
+        run: |
+          # The push suite already boot-tested and generated from this exact image.
+          if [ ! -f target/model-esp.img ]; then
+            .venv/bin/python tests/qwen_boot.py --transport esp --prompt 'What is 2 + 2? Answer with a number.' --expect 4 --output target/qwen-esp-reply.json
+          fi
+          mkdir -p target/usb-release
+          mv target/model-esp.img target/usb-release/bedrock-qwen-x86_64.img
+          cp target/qwen/tokenizer.json target/usb-release/
+          cp target/qwen/LICENSE target/usb-release/QWEN-LICENSE
+          cp LICENSE target/usb-release/BEDROCK-LICENSE
+          cp BOOT_USB.md target/usb-release/
+          (cd target/usb-release && sha256sum bedrock-qwen-x86_64.img tokenizer.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-qwen-bootable-usb
+          path: target/usb-release/
+          compression-level: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-gateway-results
+          path: target/gateway-results.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -78,4 +110,28 @@ jobs:
           path: |
             target/qwen-reply.json
             target/qwen-esp-reply.json
+          if-no-files-found: ignore
+
+
+  sandbox-api:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rootless container runtime
+        run: sudo apt-get update && sudo apt-get install -y podman openssl
+      - name: Resolve local test image
+        run: |
+          podman pull docker.io/library/alpine:3.22
+          image="$(podman image inspect --format '{{.Id}}' docker.io/library/alpine:3.22)"
+          case "$image" in sha256:*) ;; *) image="sha256:$image";; esac
+          echo "BEDROCK_SANDBOX_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Run actual isolated shell through HTTPS
+        run: python3 tests/sandbox_live.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-sandbox-results
+          path: target/sandbox-results.json
           if-no-files-found: ignore

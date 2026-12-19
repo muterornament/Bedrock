@@ -78,6 +78,8 @@ def main():
             boot = read_prompt(180)
             if b"OK boot-services-exited" not in boot or b"OK llm-ready model=Qwen2.5-0.5B-Instruct" not in boot:
                 raise RuntimeError("the booted guest did not load the Qwen model")
+            if b"OK qwen-boot-self-test=passed" not in boot:
+                raise RuntimeError("guest boot-time Qwen arithmetic self-test failed")
             source = b"source=uefi-filesystem" if args.transport == "esp" else b"source=fwcfg"
             if source not in boot:
                 raise RuntimeError(f"the guest did not use the requested model transport: {args.transport}")
