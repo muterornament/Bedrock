@@ -5,3 +5,4 @@
 pub mod memory;
 pub mod model;
 pub mod protocol;
+pub mod qwen;

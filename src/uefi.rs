@@ -38,6 +38,8 @@ pub struct SystemTable {
     configuration_table: *mut c_void,
 }
 
+type AllocatePages = unsafe extern "efiapi" fn(u32, u32, usize, *mut u64) -> Status;
+
 type GetMemoryMap = unsafe extern "efiapi" fn(
     *mut usize, *mut c_void, *mut usize, *mut usize, *mut u32,
 ) -> Status;
@@ -46,7 +48,9 @@ type ExitBootServices = unsafe extern "efiapi" fn(Handle, usize) -> Status;
 #[repr(C)]
 struct BootServices {
     header: TableHeader,
-    unused_before_memory_map: [usize; 4],
+    unused_before_allocate: [usize; 2],
+    allocate_pages: AllocatePages,
+    free_pages: usize,
     get_memory_map: GetMemoryMap,
     unused_before_exit: [usize; 21],
     exit_boot_services: ExitBootServices,
@@ -55,6 +59,7 @@ struct BootServices {
 // UEFI x64 table offsets: header is 24 bytes, pointers are eight bytes.
 const _: () = {
     assert!(core::mem::offset_of!(SystemTable, boot_services) == 96);
+    assert!(core::mem::offset_of!(BootServices, allocate_pages) == 40);
     assert!(core::mem::offset_of!(BootServices, get_memory_map) == 56);
     assert!(core::mem::offset_of!(BootServices, exit_boot_services) == 232);
 };
@@ -112,4 +117,18 @@ pub unsafe fn exit_boot_services(
         }
     }
     Err(last)
+}
+
+/// Reserve page-aligned loader-owned RAM before the final memory-map handoff.
+/// UEFI x86-64 identity maps this memory; the current kernel preserves those
+/// page tables and does not reclaim loader regions.
+pub unsafe fn allocate_model(table: *mut SystemTable, bytes: usize) -> Result<*mut u8, Status> {
+    if table.is_null() || (*table).boot_services.is_null() || bytes == 0 {
+        return Err(INVALID_PARAMETER);
+    }
+    let pages = bytes.checked_add(4095).ok_or(BAD_BUFFER_SIZE)? / 4096;
+    let mut addr = 0u64;
+    let status = ((*(*table).boot_services).allocate_pages)(0, 2, pages, &mut addr);
+    if status != SUCCESS { return Err(status); }
+    Ok(addr as *mut u8)
 }

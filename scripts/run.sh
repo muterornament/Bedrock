@@ -51,6 +51,18 @@ case "${1:-}" in
     *) echo "Usage: $0 [--headless|--socket]" >&2; exit 2 ;;
 esac
 
+model_args=()
+if [[ -n "${BEDROCK_QWEN:-}" ]]; then
+    [[ -r "$BEDROCK_QWEN" ]] || { echo "Cannot read model: $BEDROCK_QWEN" >&2; exit 1; }
+    model_args=(-fw_cfg "name=opt/bedrock/qwen,file=$BEDROCK_QWEN")
+    RAM="${RAM:-1536M}"
+fi
+# Use KVM if explicitly selected; otherwise a portable TCG default.
+cpu_args=(-accel tcg -cpu max)
+if [[ "${BEDROCK_ACCEL:-tcg}" == kvm ]]; then
+    cpu_args=(-accel kvm -cpu host)
+fi
 exec "${QEMU:-qemu-system-x86_64}" -machine q35 -m "${RAM:-256M}" \
+    "${cpu_args[@]}" "${model_args[@]}" \
     "${firmware[@]}" -drive format=raw,file=fat:rw:target/esp \
     "${terminal[@]}" -net none -no-reboot

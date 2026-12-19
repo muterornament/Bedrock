@@ -8,6 +8,13 @@ Stage 0 was a UEFI hello-world. Stage 1 is a small, freestanding x86-64 inferenc
 service: it leaves UEFI Boot Services, reports CPU and memory information, and
 runs inference requests on the CPU through a polled serial transport.
 
+## Experimental Qwen chat/instruction inference
+
+Bedrock also has a fixed-architecture native Qwen2.5-0.5B-Instruct transformer
+path and a separate GitHub Actions job that downloads the original pinned
+checkpoint, exports int8 weights, boots QEMU and requests a generated reply.
+See [QWEN.md](QWEN.md) for installation, workflow, artifacts and limitations.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -23,10 +30,10 @@ runs inference requests on the CPU through a polled serial transport.
 - Host unit tests and a QEMU end-to-end boot/inference test.
 
 **Scope:** This is a development milestone, not yet an installable production OS
-or an LLM hosting platform. The active model is RAM-only, the service is
+or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
 single-core and single-request-at-a-time, and there is no guest network stack,
 filesystem, heap allocator, interrupt controller, authentication, GPU runtime or
-LLM tokenizer. The kernel continues using the firmware-provided stack and page
+guest LLM tokenizer (the experimental Qwen path tokenizes on the host). The kernel continues using the firmware-provided stack and page
 tables after the boot-services handoff. The supported development target is
 QEMU with an emulated 16550 COM1 UART; real hardware is not yet validated.
 

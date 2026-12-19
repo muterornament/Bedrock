@@ -2,6 +2,12 @@ name: Bedrock verification
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: 'Qwen prompt (short; 64 token context including reply)'
+        type: string
+        default: 'Reply with only the word Hello.'
 permissions:
   contents: read
 
@@ -25,3 +31,40 @@ jobs:
         with:
           name: bedrock-uefi-x86_64
           path: target/esp/EFI/BOOT/BOOTX64.EFI
+
+  qwen-boot:
+    # A ~1 GB checkpoint download and full transformer inference are costly.
+    # Verify once per push, not a duplicate run for the matching PR event.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install firmware and emulator
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Install Rust target and Python model export tools
+        run: |
+          rustup target add x86_64-unknown-uefi
+          python3 -m venv .venv
+          .venv/bin/pip install 'numpy>=2,<3' 'tokenizers>=0.20,<1'
+      - name: Download and quantize pinned Qwen checkpoint
+        run: .venv/bin/python scripts/prepare_qwen.py
+      - name: Boot and generate reply inside Bedrock
+        env:
+          TEST_PROMPT: ${{ inputs.prompt || 'Reply with only the word Hello.' }}
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            export BEDROCK_ACCEL=kvm
+          fi
+          args=()
+          if [ "$TEST_PROMPT" = 'Reply with only the word Hello.' ]; then
+            args+=(--expect Hello)
+          fi
+          .venv/bin/python tests/qwen_boot.py --prompt "$TEST_PROMPT" "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-qwen-reply
+          path: target/qwen-reply.json
+          if-no-files-found: ignore

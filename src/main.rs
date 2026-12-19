@@ -2,20 +2,39 @@
 #![no_main]
 
 mod serial;
+mod fwcfg;
 mod uefi;
 
 use bedrock::{
     memory::MemorySummary,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
     protocol::{decode_hex, parse, Command, MAX_LINE},
+    qwen::{self, Qwen, Scratch},
 };
-use core::{arch::x86_64::__cpuid, fmt::Write};
+use core::{arch::x86_64::__cpuid, fmt::Write, ptr, slice};
+
+static mut LLM_SCRATCH: Scratch = Scratch::new();
 use serial::Serial;
 
 #[no_mangle]
 pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::SystemTable) -> usize {
     let mut uart = Serial::init();
     let _ = writeln!(uart, "Bedrock: boot stage 1");
+    // Acquire the model before the final UEFI memory-map key is obtained.
+    let payload = match fwcfg::find(b"opt/bedrock/qwen") {
+        Ok(Some(file)) => {
+            let _ = writeln!(uart, "OK llm-transfer bytes={}", file.size);
+            match uefi::allocate_model(table, file.size) {
+                Ok(addr) => match fwcfg::read(file, addr) {
+                    Ok(()) => Some(slice::from_raw_parts(addr, file.size)),
+                    Err(error) => { let _ = writeln!(uart, "ERR llm-transfer {:?}", error); None }
+                },
+                Err(status) => { let _ = writeln!(uart, "ERR llm-allocation {:#x}", status); None }
+            }
+        }
+        Ok(None) => None,
+        Err(error) => { let _ = writeln!(uart, "ERR fwcfg {:?}", error); None }
+    };
     let memory = match uefi::exit_boot_services(image, table) {
         Ok(memory) => memory,
         Err(status) => {
@@ -26,7 +45,14 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         }
     };
     let _ = writeln!(uart, "OK boot-services-exited");
-    server(uart, memory)
+    let llm = payload.and_then(|data| match Qwen::parse(data) {
+        Ok(model) => {
+            let _ = writeln!(uart, "OK llm-ready model=Qwen2.5-0.5B-Instruct format=BRQ1 context={}", qwen::CONTEXT);
+            Some(model)
+        }
+        Err(error) => { let _ = writeln!(uart, "ERR llm-model {:?}", error); None }
+    });
+    server(uart, memory, llm.as_ref())
 }
 
 fn info(uart: &mut Serial, memory: MemorySummary) {
@@ -43,7 +69,7 @@ fn info(uart: &mut Serial, memory: MemorySummary) {
     );
 }
 
-fn server(mut uart: Serial, memory: MemorySummary) -> ! {
+fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>) -> ! {
     let mut active = [0u8; MAX_MODEL_BYTES];
     active[..DEFAULT_MODEL.len()].copy_from_slice(DEFAULT_MODEL);
     let mut active_len = DEFAULT_MODEL.len();
@@ -72,7 +98,11 @@ fn server(mut uart: Serial, memory: MemorySummary) -> ! {
                 } else if len != 0 {
                     // Only printable ASCII is stored by the input loop.
                     let command = core::str::from_utf8(&line[..len]).unwrap();
-                    handle(&mut uart, memory, command, &mut active, &mut active_len, &mut candidate);
+                    if command.split_ascii_whitespace().next() == Some("generate") {
+                        generate(&mut uart, llm, command);
+                    } else {
+                        handle(&mut uart, memory, command, &mut active, &mut active_len, &mut candidate);
+                    }
                 }
                 len = 0;
                 overflow = false;
@@ -102,7 +132,7 @@ fn handle(
 ) {
     match parse(line) {
         Ok(Command::Help) => {
-            let _ = writeln!(uart, "OK commands=help,info,model,infer <i8...>,load <BRM1 hex>,reset");
+            let _ = writeln!(uart, "OK commands=help,info,model,infer <i8...>,load <BRM1 hex>,reset,generate <count> <token ids...>");
         }
         Ok(Command::Info) => info(uart, memory),
         Ok(Command::Model) => {
@@ -146,6 +176,51 @@ fn handle(
         }
         Err(error) => { let _ = writeln!(uart, "ERR request {:?}", error); }
     }
+}
+
+fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str) {
+    let Some(model) = model else { let _ = writeln!(uart, "ERR llm-not-loaded"); return; };
+    let mut args = command.split_ascii_whitespace().skip(1);
+    let Some(count) = args.next().and_then(|a| a.parse::<usize>().ok()) else {
+        let _ = writeln!(uart, "ERR generation-count"); return;
+    };
+    let mut input = [0u32; qwen::CONTEXT];
+    let mut len = 0;
+    for arg in args {
+        let Some(token) = arg.parse::<u32>().ok().filter(|&t| (t as usize) < qwen::VOCAB) else {
+            let _ = writeln!(uart, "ERR generation-token"); return;
+        };
+        if len == input.len() { let _ = writeln!(uart, "ERR generation-context"); return; }
+        input[len] = token;
+        len += 1;
+    }
+    if len == 0 || count == 0 || count > qwen::CONTEXT - len {
+        let _ = writeln!(uart, "ERR generation-context"); return;
+    }
+    // Single-threaded serial server, only one generation at a time. A new
+    // request overwrites all KV cache entries it can attend to.
+    let scratch = unsafe { &mut *ptr::addr_of_mut!(LLM_SCRATCH) };
+    let mut next = 0;
+    for (pos, &token) in input[..len].iter().enumerate() {
+        match model.forward(token, pos, scratch, pos + 1 == len) {
+            Ok(Some(t)) => next = t,
+            Ok(None) => {}
+            Err(error) => { let _ = writeln!(uart, "ERR generation {:?}", error); return; }
+        }
+        let _ = writeln!(uart, "OK prefill {}/{}",pos+1,len);
+    }
+    let mut generated = 0;
+    for i in 0..count {
+        if qwen::is_stop(next) { break; }
+        let _ = writeln!(uart, "OK token={}", next);
+        generated += 1;
+        if i + 1 == count { break; }
+        match model.forward(next, len + i, scratch, true) {
+            Ok(Some(t)) => next = t,
+            _ => { let _ = writeln!(uart, "ERR generation-forward"); return; }
+        }
+    }
+    let _ = writeln!(uart, "OK generation-done count={}", generated);
 }
 
 fn halt() -> ! {
