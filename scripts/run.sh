@@ -52,5 +52,5 @@ case "${1:-}" in
 esac
 
 exec "${QEMU:-qemu-system-x86_64}" -machine q35 -m "${RAM:-256M}" \
-    "${firmware[@]}" -drive format=raw,file=fat:target/esp \
+    "${firmware[@]}" -drive format=raw,file=fat:rw:target/esp \
     "${terminal[@]}" -net none -no-reboot

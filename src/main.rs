@@ -30,7 +30,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
 }
 
 fn info(uart: &mut Serial, memory: MemorySummary) {
-    let cpu = unsafe { __cpuid(0) };
+    let cpu = __cpuid(0);
     let mut vendor = [0; 12];
     vendor[..4].copy_from_slice(&cpu.ebx.to_le_bytes());
     vendor[4..8].copy_from_slice(&cpu.edx.to_le_bytes());
