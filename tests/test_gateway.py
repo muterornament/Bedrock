@@ -40,7 +40,7 @@ class GatewayTests(unittest.TestCase):
         self.assertTrue(limit.take("model"));self.assertTrue(limit.take("model"))
         self.assertFalse(limit.take("model"));self.assertTrue(limit.take("task"))
     def test_sandbox_no_host_shell(self):
-        s=Sandbox.__new__(Sandbox);s.image="sha256:"+"a"*64
+        s=Sandbox.__new__(Sandbox);s.image="sha256:"+"a"*64;s.timeout=15
         argv=s.command("bedrock-test","echo a; echo b")
         self.assertEqual(argv[-3:],[s.image,"-c","echo a; echo b"])
         self.assertIn("--network=none",argv);self.assertIn("--read-only",argv)

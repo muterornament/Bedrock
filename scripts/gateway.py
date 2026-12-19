@@ -162,11 +162,11 @@ class Sandbox:
 
     def command(self,name,script):
         return ["podman","run","--name",name,"--pull=never","--network=none","--read-only",
-                "--read-only-tmpfs=false","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16777216",
+                "--read-only-tmpfs=false","--image-volume=ignore","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16777216",
                 "--cap-drop=all","--security-opt=no-new-privileges","--user=65534:65534",
                 "--pids-limit=32","--memory=128m","--memory-swap=128m","--cpus=0.5",
                 "--ulimit=nofile=64:64","--ulimit=fsize=1048576:1048576","--log-driver=none",
-                "--http-proxy=false","--no-hosts","--entrypoint=/bin/sh",
+                "--http-proxy=false","--no-hosts",f"--timeout={self.timeout+1}","--entrypoint=/bin/sh",
                 self.image,"-c",script]
 
     def run(self,script):
@@ -215,9 +215,12 @@ class Sandbox:
                         process.wait(timeout=3)
                     process.stdout.close()
                     # Not --rm: cleanup is checked explicitly, including timeout.
-                    r = subprocess.run(["podman","rm","--force","--ignore",name],
-                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,env=self.env)
-                    cleanup = r.returncode == 0
+                    r = subprocess.run(["podman","rm","--force","--time","0","--ignore",name],
+                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20,env=self.env)
+                    # Podman uses exit code 1 for a missing container. Do not
+                    # trust cleanup until the runtime confirms it is absent.
+                    exists = subprocess.run(["podman","container","exists",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,env=self.env)
+                    cleanup = r.returncode == 0 and exists.returncode == 1
             except (OSError,subprocess.SubprocessError):
                 cleanup = False
             finally:
