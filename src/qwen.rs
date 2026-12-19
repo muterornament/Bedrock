@@ -2,7 +2,7 @@
 //! No host inference, dynamic allocation, or operating system is required.
 //! BRQ1 is a local export format documented in QWEN.md.
 
-use core::{arch::x86_64::*, mem, slice};
+use core::{arch::asm, mem, slice};
 
 pub const DIM: usize = 896;
 pub const FF: usize = 4864;
@@ -71,27 +71,47 @@ fn quantize(x: &[f32], temp: &mut [i16]) -> f32 {
 
 fn dot(w: &[i8], x: &[i16]) -> i32 {
     debug_assert_eq!(w.len(), x.len());
-    // SSE2 is mandatory on x86-64. No AVX or extended-state setup is required.
+    let chunks = w.len() / 16;
+    let mut lanes = [0i32; 4];
+    // The Rust UEFI target uses a soft-float ABI and disables SSE in the
+    // compiler. Explicit SSE2 instructions avoid LLVM vector legalization
+    // and preserve that ABI. The guest enables OSFXSR before calling us.
     unsafe {
-        let mut sum = _mm_setzero_si128();
-        let zero = _mm_setzero_si128();
-        let chunks = w.len() / 16;
-        for i in 0..chunks {
-            let a = _mm_loadu_si128(w.as_ptr().add(i * 16).cast());
-            let sign = _mm_cmpgt_epi8(zero, a);
-            let lo = _mm_unpacklo_epi8(a, sign);
-            let hi = _mm_unpackhi_epi8(a, sign);
-            let b0 = _mm_loadu_si128(x.as_ptr().add(i * 16).cast());
-            let b1 = _mm_loadu_si128(x.as_ptr().add(i * 16 + 8).cast());
-            sum = _mm_add_epi32(sum, _mm_madd_epi16(lo, b0));
-            sum = _mm_add_epi32(sum, _mm_madd_epi16(hi, b1));
-        }
-        let mut lanes = [0i32; 4];
-        _mm_storeu_si128(lanes.as_mut_ptr().cast(), sum);
-        let mut total = lanes.iter().sum::<i32>();
-        for i in chunks * 16..w.len() { total += w[i] as i32 * x[i] as i32; }
-        total
+        asm!(
+            "pxor xmm0, xmm0",
+            "pxor xmm1, xmm1",
+            "test rdx, rdx",
+            "jz 3f",
+            "2:",
+            "movdqu xmm2, [rax]",
+            "movdqa xmm3, xmm1",
+            "pcmpgtb xmm3, xmm2",
+            "movdqa xmm4, xmm2",
+            "punpcklbw xmm4, xmm3",
+            "punpckhbw xmm2, xmm3",
+            "movdqu xmm5, [rcx]",
+            "pmaddwd xmm4, xmm5",
+            "movdqu xmm5, [rcx + 16]",
+            "pmaddwd xmm2, xmm5",
+            "paddd xmm0, xmm4",
+            "paddd xmm0, xmm2",
+            "add rax, 16",
+            "add rcx, 32",
+            "dec rdx",
+            "jnz 2b",
+            "3:",
+            "movdqu [r8], xmm0",
+            inout("rax") w.as_ptr() => _,
+            inout("rcx") x.as_ptr() => _,
+            inout("rdx") chunks => _,
+            in("r8") lanes.as_mut_ptr(),
+            clobber_abi("C"),
+            options(nostack),
+        );
     }
+    let mut total = lanes.iter().sum::<i32>();
+    for i in chunks * 16..w.len() { total += w[i] as i32 * x[i] as i32; }
+    total
 }
 
 #[derive(Clone, Copy)]
@@ -228,7 +248,17 @@ pub fn is_stop(token: u32) -> bool { token == EOS || token == END_OF_TEXT }
 fn add(x: &mut [f32], y: &[f32]) { for (a, b) in x.iter_mut().zip(y) { *a += b; } }
 fn norm(x: &[f32], weight: &[f32], out: &mut [f32]) {
     let mean = x.iter().map(|v| v*v).sum::<f32>() / x.len() as f32 + 1e-6;
-    let root = unsafe { _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(mean))) };
+    let mut root = 0.0f32;
+    unsafe {
+        asm!(
+            "sqrtss xmm0, dword ptr [{input}]",
+            "movss dword ptr [{output}], xmm0",
+            input = in(reg) &mean,
+            output = in(reg) &mut root,
+            clobber_abi("C"),
+            options(nostack),
+        );
+    }
     let inv = 1.0 / root;
     for ((o, &x), &w) in out.iter_mut().zip(x).zip(weight) { *o = x * inv * w; }
 }

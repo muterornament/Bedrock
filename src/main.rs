@@ -45,6 +45,9 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         }
     };
     let _ = writeln!(uart, "OK boot-services-exited");
+    // This Rust target has a soft-float ABI. Set up the SSE state explicitly
+    // after leaving firmware services; the transformer uses asm SSE2.
+    if payload.is_some() { init_simd(); }
     let llm = payload.and_then(|data| match Qwen::parse(data) {
         Ok(model) => {
             let _ = writeln!(uart, "OK llm-ready model=Qwen2.5-0.5B-Instruct format=BRQ1 context={}", qwen::CONTEXT);
@@ -53,6 +56,19 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Err(error) => { let _ = writeln!(uart, "ERR llm-model {:?}", error); None }
     });
     server(uart, memory, llm.as_ref())
+}
+
+unsafe fn init_simd() {
+    let mut cr0: u64;
+    let mut cr4: u64;
+    core::arch::asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack));
+    cr0 = (cr0 & !((1 << 2) | (1 << 3))) | (1 << 1);
+    core::arch::asm!("mov cr0, {}", in(reg) cr0, options(nomem, nostack));
+    core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack));
+    cr4 |= (1 << 9) | (1 << 10);
+    core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nomem, nostack));
+    let mxcsr = 0x1f80u32;
+    core::arch::asm!("fninit", "ldmxcsr [{}]", in(reg) &mxcsr, options(nostack));
 }
 
 fn info(uart: &mut Serial, memory: MemorySummary) {
