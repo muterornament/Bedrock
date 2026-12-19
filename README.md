@@ -1,5 +1,158 @@
 # Bedrock
 
-Bare-metal AI server layer. Stage 0: a UEFI boot program that prints a message and halts.
+**Bare-metal AI server layer**, written in Rust. Bedrock aims to host model
+inference directly on hardware, without Linux, Python, or an application runtime
+inside the target machine.
 
-Run: `./scripts/run.sh` (Ctrl-A then X quits QEMU).
+Stage 0 was a UEFI hello-world. Stage 1 is a small, freestanding x86-64 inference
+service: it leaves UEFI Boot Services, reports CPU and memory information, and
+runs inference requests on the CPU through a polled serial transport.
+
+## Experimental Qwen chat/instruction inference
+
+Bedrock also has a fixed-architecture native Qwen2.5-0.5B-Instruct transformer
+path and a separate GitHub Actions job that downloads the original pinned
+checkpoint, exports int8 weights, boots QEMU and requests a generated reply.
+See [QWEN.md](QWEN.md) for installation, workflow, artifacts and limitations.
+
+## Hardware discovery and firmware graphics
+
+Bedrock inventories PCI devices using UEFI PCI I/O and probes the loaded GOP
+graphics driver using pixel write/read/restore before exiting Boot Services.
+NVIDIA, AMD, Intel and other adapters can be identified, but GOP does not
+provide GPU compute. See [HARDWARE.md](HARDWARE.md) for supported discovery,
+commands, the QEMU hardware test and the native compute roadmap.
+
+## Physical boot media and secured API
+The CI push job produces a tested raw USB disk image containing the EFI
+executable and full Qwen model. See [BOOT_USB.md](BOOT_USB.md) for flashing,
+requirements, and visible boot-time Qwen arithmetic self-test. Physical
+hardware is not yet validated. A companion HTTPS gateway with optional
+loopback-only mode, required mTLS for remote binding, model/task token scopes
+and rootless sandbox workers is documented in [API.md](API.md). It is not a
+native Bedrock network stack; guest inference is still bare-metal.
+
+## Current capabilities
+
+- x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
+- Memory-map discovery and checked parsing, with a retry for stale firmware
+  map keys during ExitBootServices.
+- Firmware-independent COM1 serial I/O and CPUID vendor discovery.
+- Real signed int8 dense-network inference with two layers, ReLU and i64
+  accumulators. Configurable network dimensions and weights; no hard-coded
+  prediction lookup.
+- Bounded BRP1 request protocol: inspect, infer, replace and reset a model.
+  Invalid model uploads leave the active model unchanged.
+- Standalone Python tools to export models and issue host-side requests.
+- Host unit tests and a QEMU end-to-end boot/inference test.
+
+**Scope:** This is a development milestone, not yet an installable production OS
+or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
+single-core and single-request-at-a-time, and there is no guest network stack,
+filesystem, heap allocator, interrupt controller, authentication, GPU runtime or
+guest LLM tokenizer (the experimental Qwen path tokenizes on the host). The kernel continues using the firmware-provided stack and page
+tables after the boot-services handoff. The supported development target is
+QEMU with an emulated 16550 COM1 UART; real hardware is not yet validated.
+
+## Build and run (Linux / WSL)
+
+Install stable Rust via rustup, QEMU and OVMF. For Debian/Ubuntu:
+
+```bash
+sudo apt install qemu-system-x86 ovmf python3
+rustup target add x86_64-unknown-uefi
+bash scripts/run.sh
+```
+
+The script builds the EFI executable and places it at
+`target/esp/EFI/BOOT/BOOTX64.EFI`. It auto-detects common OVMF layouts. Use
+`OVMF=/path/to/OVMF.fd` for a combined firmware image, or set both
+`OVMF_CODE` and `OVMF_VARS` to matching split images. Exit the default QEMU
+terminal using Ctrl+A then X. No guest networking is enabled.
+
+In the Bedrock prompt (input is not echoed), type:
+
+```text
+info
+model
+infer 0 0
+infer 0 1
+infer 1 0
+infer 1 1
+```
+
+The default two-input XOR demonstration returns classes 0, 1, 1, 0 and
+raw scores. These are actual calculated outputs, not probabilities.
+It is a hand-constructed verification model, not a trained production model.
+
+### Programmatic inference
+
+In one terminal:
+
+```bash
+bash scripts/run.sh --socket
+```
+
+QEMU waits for a connection on its host-side loopback serial bridge
+(default `127.0.0.1:4444`). From another terminal:
+
+```bash
+python3 scripts/client.py "info" "model" "infer 0 1"
+```
+
+For a different model, start a fresh QEMU instance (the client expects the
+initial boot prompt), then:
+
+```bash
+python3 scripts/client.py --load models/threshold.json "model" "infer 5" "infer 20"
+```
+
+The threshold model returns class 0 for 5 and class 1 for 20.
+Use `SERIAL_PORT=5555 bash scripts/run.sh --socket` and pass `--port 5555`
+to the client to change the port. This is a local QEMU bridge to guest serial,
+**not** native TCP/IP in Bedrock. It has no authentication. Do not expose it to
+untrusted users or forward the port.
+
+## Custom models
+
+Create a JSON file in the shape of `models/xor.json` or
+`models/threshold.json` containing already-quantized weights and biases.
+Export a textual request or binary model:
+
+```bash
+python3 scripts/model.py models/threshold.json
+python3 scripts/model.py models/threshold.json -o threshold.brm
+```
+
+Paste the generated `load ...` request in the serial terminal, then send
+`infer` requests with the new input count. See [PROTOCOL.md](PROTOCOL.md)
+for the binary format, constraints, and request/response contract.
+
+## Verify
+
+```bash
+# On x86-64 Linux (substitute your local native Rust target elsewhere):
+cargo test --locked --lib --target x86_64-unknown-linux-gnu
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tests/smoke.py
+```
+
+The smoke test requires Rust's UEFI target, QEMU and OVMF. It boots the
+actual EFI image, checks the boot-services exit marker, exercises all XOR
+inputs, rejects invalid requests, loads a second network and checks its
+calculated outputs.
+
+## Project roadmap
+
+| Milestone | Deliverable |
+| --- | --- |
+| Stage 0 | UEFI boot proof of concept (original baseline) |
+| Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
+| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport |
+| Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
+| Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
+
+Each future milestone should ship with runnable tests and explicitly list the
+hardware or model formats it supports. The goal is genuine native execution,
+not a host-side simulator presented as a bare-metal server.
