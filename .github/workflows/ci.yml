@@ -71,13 +71,6 @@ jobs:
             .venv/bin/python tests/qwen_boot.py --suite
             .venv/bin/python tests/qwen_boot.py --transport esp --prompt 'What is 2 + 2? Answer with a number.' --expect 4 --output target/qwen-esp-reply.json
           fi
-      - name: Verify actual Qwen completion through HTTPS with mutual TLS
-        run: |
-          if [ -e /dev/kvm ]; then
-            sudo chmod a+rw /dev/kvm
-            export BEDROCK_ACCEL=kvm
-          fi
-          .venv/bin/python tests/gateway_boot.py
       - name: Prepare tested USB image and checksums
         run: |
           # The push suite already boot-tested and generated from this exact image.
@@ -97,6 +90,13 @@ jobs:
           path: target/usb-release/
           compression-level: 1
           if-no-files-found: error
+      - name: Verify actual Qwen completion through HTTPS with mutual TLS
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            export BEDROCK_ACCEL=kvm
+          fi
+          .venv/bin/python tests/gateway_boot.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

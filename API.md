@@ -40,6 +40,9 @@ umask 077
 mkdir -p target/tls
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
   -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+  -addext 'basicConstraints=critical,CA:FALSE' \
+  -addext 'keyUsage=critical,digitalSignature,keyEncipherment' \
+  -addext 'extendedKeyUsage=serverAuth' \
   -keyout target/tls/server.key -out target/tls/server.crt
 export BEDROCK_API_KEY="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
 .venv/bin/python scripts/gateway.py --qemu-port 4444 \

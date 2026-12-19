@@ -22,10 +22,11 @@ ROOT=Path(__file__).resolve().parents[1]
 def certs(directory):
     def cmd(*args):
         subprocess.run(["openssl",*args],cwd=directory,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
-    cmd("req","-x509","-newkey","rsa:2048","-nodes","-keyout","ca.key","-out","ca.crt","-days","1","-subj","/CN=Bedrock Test CA")
+    cmd("req","-x509","-newkey","rsa:2048","-nodes","-keyout","ca.key","-out","ca.crt","-days","1","-subj","/CN=Bedrock Test CA","-addext","basicConstraints=critical,CA:TRUE,pathlen:0","-addext","keyUsage=critical,keyCertSign,cRLSign","-addext","subjectKeyIdentifier=hash")
     for name in ("server","client"):
         cmd("req","-newkey","rsa:2048","-nodes","-keyout",name+".key","-out",name+".csr","-subj","/CN="+("localhost" if name=="server" else "test-client"))
-        (directory/(name+".ext")).write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n" if name=="server" else "extendedKeyUsage=clientAuth\n")
+        common="basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+        (directory/(name+".ext")).write_text(common+("subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n" if name=="server" else "extendedKeyUsage=clientAuth\n"))
         cmd("x509","-req","-in",name+".csr","-CA","ca.crt","-CAkey","ca.key","-CAcreateserial","-out",name+".crt","-days","1","-extfile",name+".ext")
 
 def request(base,context,path,key=None,data=None):

@@ -391,6 +391,7 @@ def tls_context(cert,key,client_ca=None):
     if client_ca:
         ctx.load_verify_locations(cafile=client_ca)
         ctx.verify_mode=ssl.CERT_REQUIRED
+        ctx.verify_flags |= ssl.VERIFY_X509_STRICT
     return ctx
 
 
