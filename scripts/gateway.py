@@ -154,6 +154,9 @@ class Sandbox:
             raise ValueError("rootless Podman required")
         subprocess.run(["podman","image","exists",image],timeout=10,check=True)
         self.image, self.timeout = image, timeout
+        # Do not pass gateway bearer keys or arbitrary environment secrets
+        # into the container runtime's process environment.
+        self.env = {k:os.environ[k] for k in ("PATH","HOME","USER","LOGNAME","XDG_RUNTIME_DIR","LANG","XDG_CONFIG_HOME","XDG_DATA_HOME") if k in os.environ}
         self.lock = threading.Lock()
         self.healthy = True
 
@@ -181,7 +184,7 @@ class Sandbox:
             if not self.healthy:
                 raise ApiError(503,"sandbox disabled")
             process = subprocess.Popen(self.command(name,script),stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=self.env)
             deadline = time.monotonic()+self.timeout
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout,selectors.EVENT_READ)
@@ -213,7 +216,7 @@ class Sandbox:
                     process.stdout.close()
                     # Not --rm: cleanup is checked explicitly, including timeout.
                     r = subprocess.run(["podman","rm","--force","--ignore",name],
-                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
+                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,env=self.env)
                     cleanup = r.returncode == 0
             except (OSError,subprocess.SubprocessError):
                 cleanup = False
@@ -341,9 +344,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def dispatch(self,method):
         try:
+            # Consume one bounded request body before sending a rejection.
+            # Closing TLS while a client is still sending body bytes can reset
+            # the connection and hide the intended HTTP error response.
+            data=self.body() if method=="POST" else None
             if self.path=="/v1/tasks" and method=="POST":
                 self.authorized("task")
-                data=self.body()
                 if set(data)!={"command"}:
                     raise ApiError(400,"only command is supported")
                 if self.server.sandbox is None:
@@ -360,7 +366,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 elif self.path=="/v1/chat/completions" and method=="POST":
                     if not guest:
                         raise ApiError(503,"model unavailable")
-                    data=self.body()
                     if set(data)-{"model","messages","max_tokens","stream"} or data.get("model")!=MODEL or data.get("stream",False) is not False:
                         raise ApiError(400,"only non-streaming Qwen chat is supported")
                     messages=data.get("messages")
