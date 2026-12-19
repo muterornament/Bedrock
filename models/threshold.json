@@ -1,0 +1,12 @@
+{
+  "inputs": 1,
+  "shift": 0,
+  "hidden": {
+    "weights": [[1]],
+    "biases": [0]
+  },
+  "output": {
+    "weights": [[0], [1]],
+    "biases": [10, 0]
+  }
+}

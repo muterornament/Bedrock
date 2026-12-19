@@ -1,9 +1,56 @@
 #!/usr/bin/env bash
-# Build and boot Bedrock in QEMU. Needs: rustup, qemu-system-x86, ovmf.
+# Build and boot Bedrock in QEMU, with a private writable firmware variable store.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --release
+command -v cargo >/dev/null || { echo "Install Rust with rustup first." >&2; exit 1; }
+command -v "${QEMU:-qemu-system-x86_64}" >/dev/null || { echo "Install qemu-system-x86." >&2; exit 1; }
+cargo build --locked --release --target x86_64-unknown-uefi
 mkdir -p target/esp/EFI/BOOT
 cp target/x86_64-unknown-uefi/release/bedrock.efi target/esp/EFI/BOOT/BOOTX64.EFI
-OVMF="${OVMF:-/usr/share/ovmf/OVMF.fd}"
-exec qemu-system-x86_64 -bios "$OVMF" -drive format=raw,file=fat:rw:target/esp -nographic -net none
+
+firmware=()
+if [[ -n "${OVMF:-}" ]]; then
+    [[ -r "$OVMF" ]] || { echo "Unreadable OVMF: $OVMF" >&2; exit 1; }
+    firmware=(-bios "$OVMF")
+else
+    code="${OVMF_CODE:-}"
+    vars="${OVMF_VARS:-}"
+    if [[ -z "$code" && -z "$vars" ]]; then
+        for dir in /usr/share/OVMF /usr/share/edk2/ovmf /usr/share/edk2/x64 /usr/share/ovmf; do
+            for suffix in _4M ""; do
+                if [[ -r "$dir/OVMF_CODE${suffix}.fd" && -r "$dir/OVMF_VARS${suffix}.fd" ]]; then
+                    code="$dir/OVMF_CODE${suffix}.fd"
+                    vars="$dir/OVMF_VARS${suffix}.fd"
+                    break 2
+                fi
+            done
+        done
+    fi
+    if [[ -n "$code" && -n "$vars" && -r "$code" && -r "$vars" ]]; then
+        cp "$vars" target/OVMF_VARS.fd
+        firmware=(-drive "if=pflash,format=raw,readonly=on,file=$code"
+                  -drive "if=pflash,format=raw,file=target/OVMF_VARS.fd")
+    elif [[ -z "$code" && -z "$vars" && -r /usr/share/ovmf/OVMF.fd ]]; then
+        firmware=(-bios /usr/share/ovmf/OVMF.fd)
+    else
+        echo "OVMF not found; set OVMF to a combined image or OVMF_CODE and OVMF_VARS to matching files." >&2
+        exit 1
+    fi
+fi
+
+case "${1:-}" in
+    --headless) terminal=(-display none -serial stdio -monitor none) ;;
+    --socket)
+        port="${SERIAL_PORT:-4444}"
+        if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+            echo "SERIAL_PORT must be 1..65535." >&2; exit 2
+        fi
+        terminal=(-display none -monitor none -serial "tcp:127.0.0.1:$port,server=on,wait=on")
+        ;;
+    "") terminal=(-nographic) ;;
+    *) echo "Usage: $0 [--headless|--socket]" >&2; exit 2 ;;
+esac
+
+exec "${QEMU:-qemu-system-x86_64}" -machine q35 -m "${RAM:-256M}" \
+    "${firmware[@]}" -drive format=raw,file=fat:target/esp \
+    "${terminal[@]}" -net none -no-reboot

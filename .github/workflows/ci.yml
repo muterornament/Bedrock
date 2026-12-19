@@ -1,0 +1,27 @@
+name: Bedrock verification
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install firmware and emulator
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Install Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Test shared Rust library
+        run: cargo test --locked --lib --target x86_64-unknown-linux-gnu
+      - name: Test converter
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Build and exercise UEFI image
+        run: python3 tests/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-uefi-x86_64
+          path: target/esp/EFI/BOOT/BOOTX64.EFI
