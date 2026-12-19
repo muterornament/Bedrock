@@ -3,15 +3,17 @@
 
 mod serial;
 mod fwcfg;
+mod firmware_hw;
 mod uefi;
 
 use bedrock::{
     memory::MemorySummary,
+    hardware::Inventory,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
     protocol::{decode_hex, parse, Command, MAX_LINE},
     qwen::{self, Qwen, Scratch},
 };
-use core::{arch::x86_64::__cpuid, fmt::Write, ptr, slice};
+use core::{arch::x86_64::{__cpuid,__cpuid_count}, fmt::Write, ptr, slice};
 
 static mut LLM_SCRATCH: Scratch = Scratch::new();
 use serial::Serial;
@@ -20,6 +22,10 @@ use serial::Serial;
 pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::SystemTable) -> usize {
     let mut uart = Serial::init();
     let _ = writeln!(uart, "Bedrock: boot stage 1");
+    // Snapshot firmware driver capabilities while UEFI Boot Services are live.
+    let hw = firmware_hw::survey(table);
+    firmware_hw::summary(&mut uart,&hw);
+    firmware_hw::display(&mut uart,&hw);
     // Acquire the model before the final UEFI memory-map key is obtained.
     let payload = match fwcfg::find(b"opt/bedrock/qwen") {
         Ok(Some(file)) => {
@@ -55,7 +61,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         }
         Err(error) => { let _ = writeln!(uart, "ERR llm-model {:?}", error); None }
     });
-    server(uart, memory, llm.as_ref())
+    server(uart, memory, llm.as_ref(), &hw)
 }
 
 unsafe fn init_simd() {
@@ -85,7 +91,20 @@ fn info(uart: &mut Serial, memory: MemorySummary) {
     );
 }
 
-fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>) -> ! {
+fn cpu_features(uart: &mut Serial) {
+    let max = __cpuid(0).eax;
+    if max < 1 {
+        let _ = writeln!(uart,"OK cpu-features=unavailable");
+        return;
+    }
+    let leaf = __cpuid(1);
+    let ext = if max >= 7 { __cpuid_count(7,0).ebx } else { 0 };
+    let _ = writeln!(uart,"OK cpu-features sse2={} sse3={} sse41={} sse42={} xsave={} avx={} avx2={} avx512f={} logical-addressable={}",
+        (leaf.edx>>26)&1,leaf.ecx&1,(leaf.ecx>>19)&1,(leaf.ecx>>20)&1,
+        (leaf.ecx>>26)&1,(leaf.ecx>>28)&1,(ext>>5)&1,(ext>>16)&1,(leaf.ebx>>16)&255);
+}
+
+fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>, hw: &Inventory) -> ! {
     let mut active = [0u8; MAX_MODEL_BYTES];
     active[..DEFAULT_MODEL.len()].copy_from_slice(DEFAULT_MODEL);
     let mut active_len = DEFAULT_MODEL.len();
@@ -114,10 +133,20 @@ fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>) -> ! 
                 } else if len != 0 {
                     // Only printable ASCII is stored by the input loop.
                     let command = core::str::from_utf8(&line[..len]).unwrap();
-                    if command.split_ascii_whitespace().next() == Some("generate") {
-                        generate(&mut uart, llm, command);
-                    } else {
-                        handle(&mut uart, memory, command, &mut active, &mut active_len, &mut candidate);
+                    let mut words = command.split_ascii_whitespace();
+                    match (words.next(), words.next()) {
+                        (Some("generate"), _) => generate(&mut uart, llm, command),
+                        (Some("hardware"), None) => firmware_hw::devices(&mut uart,hw,false),
+                        (Some("gpu"), None) => firmware_hw::devices(&mut uart,hw,true),
+                        (Some("display"), None) => firmware_hw::display(&mut uart,hw),
+                        (Some("cpu"), None) => cpu_features(&mut uart),
+                        (Some("backend"), None | Some("cpu")) if words.next().is_none() => {
+                            let _ = writeln!(uart,"OK backend=cpu-sse2 gpu-compute=unavailable");
+                        }
+                        (Some("backend"), Some("gpu")) if words.next().is_none() => {
+                            let _ = writeln!(uart,"ERR gpu-compute-unavailable reason=uefi-gop-is-display-only");
+                        }
+                        _ => handle(&mut uart, memory, command, &mut active, &mut active_len, &mut candidate),
                     }
                 }
                 len = 0;
@@ -148,7 +177,7 @@ fn handle(
 ) {
     match parse(line) {
         Ok(Command::Help) => {
-            let _ = writeln!(uart, "OK commands=help,info,model,infer <i8...>,load <BRM1 hex>,reset,generate <count> <token ids...>");
+            let _ = writeln!(uart, "OK commands=help,info,model,infer <i8...>,load <BRM1 hex>,reset,generate <count> <token ids...>,hardware,gpu,display,cpu,backend [cpu|gpu]");
         }
         Ok(Command::Info) => info(uart, memory),
         Ok(Command::Model) => {

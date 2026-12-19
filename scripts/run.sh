@@ -62,7 +62,18 @@ cpu_args=(-accel tcg -cpu max)
 if [[ "${BEDROCK_ACCEL:-tcg}" == kvm ]]; then
     cpu_args=(-accel kvm -cpu host)
 fi
+hardware_args=()
+case "${BEDROCK_VGA:-std}" in
+    std|virtio|qxl|cirrus|vmware|none) hardware_args+=(-vga "${BEDROCK_VGA:-std}") ;;
+    *) echo "Unsupported BEDROCK_VGA selection." >&2; exit 2 ;;
+esac
+if [[ "${BEDROCK_TEST_HARDWARE:-0}" == 1 ]]; then
+    truncate -s 8M target/hardware-test-nvme.img
+    hardware_args+=(-device qemu-xhci
+        -drive if=none,format=raw,file=target/hardware-test-nvme.img,id=testnvme
+        -device nvme,drive=testnvme,serial=BEDROCKTEST01)
+fi
 exec "${QEMU:-qemu-system-x86_64}" -machine q35 -m "${RAM:-256M}" \
-    "${cpu_args[@]}" "${model_args[@]}" \
+    "${cpu_args[@]}" "${model_args[@]}" "${hardware_args[@]}" \
     "${firmware[@]}" -drive format=raw,file=fat:rw:target/esp \
     "${terminal[@]}" -net none -no-reboot

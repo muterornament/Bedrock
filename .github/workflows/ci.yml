@@ -27,6 +27,14 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Build and exercise UEFI image
         run: python3 tests/smoke.py
+      - name: Verify PCI inventory and firmware graphics on two virtual adapters
+        run: python3 tests/hardware_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-hardware-results
+          path: target/hardware-results.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: bedrock-uefi-x86_64

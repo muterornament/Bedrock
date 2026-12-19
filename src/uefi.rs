@@ -44,6 +44,13 @@ type GetMemoryMap = unsafe extern "efiapi" fn(
     *mut usize, *mut c_void, *mut usize, *mut usize, *mut u32,
 ) -> Status;
 type ExitBootServices = unsafe extern "efiapi" fn(Handle, usize) -> Status;
+type FreePool = unsafe extern "efiapi" fn(*mut c_void) -> Status;
+type HandleProtocol = unsafe extern "efiapi" fn(Handle, *const Guid, *mut *mut c_void) -> Status;
+type LocateHandleBuffer = unsafe extern "efiapi" fn(u32, *const Guid, *mut c_void, *mut usize, *mut *mut Handle) -> Status;
+type LocateProtocol = unsafe extern "efiapi" fn(*const Guid, *mut c_void, *mut *mut c_void) -> Status;
+
+#[repr(C)]
+pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
 
 #[repr(C)]
 struct BootServices {
@@ -52,8 +59,15 @@ struct BootServices {
     allocate_pages: AllocatePages,
     free_pages: usize,
     get_memory_map: GetMemoryMap,
-    unused_before_exit: [usize; 21],
+    allocate_pool: usize,
+    free_pool: FreePool,
+    before_handle_protocol: [usize; 9],
+    handle_protocol: HandleProtocol,
+    before_exit: [usize; 9],
     exit_boot_services: ExitBootServices,
+    before_locate_handle_buffer: [usize; 9],
+    locate_handle_buffer: LocateHandleBuffer,
+    locate_protocol: LocateProtocol,
 }
 
 // UEFI x64 table offsets: header is 24 bytes, pointers are eight bytes.
@@ -61,7 +75,11 @@ const _: () = {
     assert!(core::mem::offset_of!(SystemTable, boot_services) == 96);
     assert!(core::mem::offset_of!(BootServices, allocate_pages) == 40);
     assert!(core::mem::offset_of!(BootServices, get_memory_map) == 56);
+    assert!(core::mem::offset_of!(BootServices, free_pool) == 72);
+    assert!(core::mem::offset_of!(BootServices, handle_protocol) == 152);
     assert!(core::mem::offset_of!(BootServices, exit_boot_services) == 232);
+    assert!(core::mem::offset_of!(BootServices, locate_handle_buffer) == 312);
+    assert!(core::mem::offset_of!(BootServices, locate_protocol) == 320);
 };
 
 #[repr(align(16))]
@@ -131,4 +149,45 @@ pub unsafe fn allocate_model(table: *mut SystemTable, bytes: usize) -> Result<*m
     let status = ((*(*table).boot_services).allocate_pages)(0, 2, pages, &mut addr);
     if status != SUCCESS { return Err(status); }
     Ok(addr as *mut u8)
+}
+
+/// Visit protocol interfaces enabled by the firmware. The handle array is
+/// freed before returning. No firmware-owned pointers may escape the callback.
+pub unsafe fn visit_protocols(
+    table: *mut SystemTable, guid: &Guid, mut visit: impl FnMut(*mut c_void),
+) -> Result<(usize,usize), Status> {
+    if table.is_null() || (*table).boot_services.is_null() { return Err(INVALID_PARAMETER); }
+    let bs = &*(*table).boot_services;
+    let mut count = 0;
+    let mut handles = ptr::null_mut();
+    let status = (bs.locate_handle_buffer)(2, guid, ptr::null_mut(), &mut count, &mut handles);
+    if status != SUCCESS { return Err(status); }
+    if handles.is_null() { return Err(BAD_BUFFER_SIZE); }
+    // Limit the inventory work even on unusually large machines.
+    let mut errors = 0;
+    for &handle in slice::from_raw_parts(handles, count.min(4096)) {
+        let mut interface = ptr::null_mut();
+        if (bs.handle_protocol)(handle, guid, &mut interface) == SUCCESS && !interface.is_null() {
+            visit(interface);
+        } else { errors += 1; }
+    }
+    errors += count.saturating_sub(4096);
+    let status = (bs.free_pool)(handles.cast());
+    if status != SUCCESS { return Err(status); }
+    Ok((count,errors))
+}
+
+/// Locate the graphics protocol on the firmware console, falling back to any
+/// initialized graphics protocol. Valid only before ExitBootServices.
+pub unsafe fn console_protocol(table: *mut SystemTable, guid: &Guid) -> Option<*mut c_void> {
+    if table.is_null() || (*table).boot_services.is_null() { return None; }
+    let bs = &*(*table).boot_services;
+    let mut interface = ptr::null_mut();
+    if (bs.handle_protocol)((*table).console_out_handle, guid, &mut interface) == SUCCESS && !interface.is_null() {
+        return Some(interface);
+    }
+    interface = ptr::null_mut();
+    if (bs.locate_protocol)(guid, ptr::null_mut(), &mut interface) == SUCCESS && !interface.is_null() {
+        Some(interface)
+    } else { None }
 }

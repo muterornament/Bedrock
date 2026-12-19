@@ -15,6 +15,14 @@ path and a separate GitHub Actions job that downloads the original pinned
 checkpoint, exports int8 weights, boots QEMU and requests a generated reply.
 See [QWEN.md](QWEN.md) for installation, workflow, artifacts and limitations.
 
+## Hardware discovery and firmware graphics
+
+Bedrock inventories PCI devices using UEFI PCI I/O and probes the loaded GOP
+graphics driver using pixel write/read/restore before exiting Boot Services.
+NVIDIA, AMD, Intel and other adapters can be identified, but GOP does not
+provide GPU compute. See [HARDWARE.md](HARDWARE.md) for supported discovery,
+commands, the QEMU hardware test and the native compute roadmap.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
