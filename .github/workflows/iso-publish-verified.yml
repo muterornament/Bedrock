@@ -1,0 +1,116 @@
+name: Complete verified Bedrock ISO release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/iso-publish-verified.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: bedrock-iso-publish-verified
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: v0.1.0-alpha.2
+      ISO_RUN: '50477323476'
+      SOURCE_RUN: '50476557667'
+      SOURCE_SHA: 9c4dc397cd94f93a875b7a3a291cb3534845e146
+    steps:
+      - name: Verify test evidence and recover exact ISO artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The ISO job was canceled only during release publication, after
+          # both its QEMU inference and artifact upload steps succeeded.
+          gh api "repos/$GH_REPO/actions/runs/$ISO_RUN" > run.json
+          jq -e --arg repo "$GH_REPO" '
+            .name == "Publish bootable Bedrock ISO" and .head_branch == "main" and
+            ((.head_repository.full_name | ascii_downcase) == ($repo | ascii_downcase))
+          ' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/$ISO_RUN/jobs" > jobs.json
+          jq -e '.jobs[] | select(.name=="iso") | (.steps | any(.name=="Boot the ISO as an optical disc and execute real Qwen inference" and .conclusion=="success")) and (.steps | any(.name=="Upload ISO test artifacts" and .conclusion=="success"))' jobs.json >/dev/null
+          mkdir -p recovered dist support
+          gh run download "$ISO_RUN" --repo "$GH_REPO" --name bedrock-bootable-iso --dir recovered
+          iso="recovered/dist/Bedrock-$VERSION-x86_64-Qwen.iso"
+          test -s "$iso"
+          jq -e '.passed == true and .model_transport == "uefi-filesystem" and .boot_services_exited == true and .qwen_boot_self_test == "passed" and .reply == "4"' recovered/support/iso-test-results.json >/dev/null
+          cp "$iso" dist/
+          cp recovered/support/iso-test-results.json recovered/support/el-torito.txt support/
+          printf 'Version: %s\nFirmware source: %s\nISO boot verification run: %s\n' "$VERSION" "$SOURCE_SHA" "$ISO_RUN" > support/BUILD-INFO.txt
+          cat > support/TEST-ISO.md <<'EOF'
+          # Bedrock bootable optical ISO
+          Mount the ISO directly as a virtual CD/DVD, x86-64, UEFI, Secure Boot off,
+          2–4 GB RAM, optical media first. No hard disk is required.
+          Tested in QEMU with OVMF using TCG. KVM optical boot timed out on the runner.
+          Actual Qwen 2+2 answer: 4. Arbitrary questions require the companion
+          gateway and COM1 serial. VirtualBox, VMware and physical hardware are
+          not verified. Use the Alpha 1 raw USB image for USB boot. The Qwen and
+          Bedrock licenses are included inside the ISO filesystem.
+          To use the companion gateway, the tokenizer is in the Alpha 1 USB ZIP.
+          EOF
+          (cd support && zip -9 -q -r "../dist/Bedrock-$VERSION-ISO-support.zip" .)
+          (cd dist && sha256sum *.iso *.zip > SHA256SUMS)
+
+      - name: Complete release and verify uploaded asset digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          # Bedrock $VERSION — bootable Qwen ISO
+
+          Mount the actual **.iso** file as a CD/DVD in your virtual machine.
+          It includes the full quantized Qwen2.5-0.5B-Instruct model and EFI binary
+          from the successful main build. No disk conversion or separate model is needed.
+
+          ## Tested
+          - QEMU + OVMF, ISO as the only attached optical boot medium.
+          - EFI filesystem model loading and ExitBootServices passed.
+          - Actual Qwen generated **4** in response to "What is 2 + 2?"
+          - KVM optical boot timed out; the TCG software-emulated retry passed.
+          - The [ISO test run](https://github.com/$GH_REPO/actions/runs/$ISO_RUN)
+            was canceled during publication only, after its boot test and artifact upload passed.
+          - The [main verification run](https://github.com/$GH_REPO/actions/runs/$SOURCE_RUN) passed all three jobs.
+
+          ## VM settings
+          x86-64, 2–4 GB RAM, EFI enabled, Secure Boot disabled, optical drive first.
+          No virtual hard disk required. VirtualBox/VMware and physical hardware remain unverified.
+          Arbitrary prompts require COM1 serial and the companion gateway. CPU inference only.
+          For USB boots, use [Alpha 1](https://github.com/$GH_REPO/releases/tag/v0.1.0-alpha.1).
+          Tested source: $SOURCE_SHA
+          EOF
+          if gh release view "$VERSION" --repo "$GH_REPO" --json tagName,targetCommitish,name,isDraft,isPrerelease,assets > release-before.json; then
+            # Only resume the specific ISO release made by the preceding workflow.
+            jq -e --arg tag "$VERSION" --arg sha "$SOURCE_SHA" '
+              .tagName == $tag and .targetCommitish == $sha and
+              (.name | contains("bootable Qwen ISO"))
+            ' release-before.json >/dev/null
+            for file in dist/*; do
+              name="$(basename "$file")"
+              digest="sha256:$(sha256sum "$file" | cut -d " " -f1)"
+              if jq -e --arg name "$name" --arg digest "$digest" '.assets | any(.name==$name and .state=="uploaded" and .digest==$digest)' release-before.json >/dev/null; then
+                echo "Verified existing asset: $name"
+              else
+                # Replace only these specifically named assets from this interrupted publish.
+                gh release upload "$VERSION" "$file" --repo "$GH_REPO" --clobber
+              fi
+            done
+            gh release edit "$VERSION" --repo "$GH_REPO" --draft=false --prerelease --latest=false --notes-file notes.md
+          else
+            gh release create "$VERSION" dist/* --repo "$GH_REPO" --target "$SOURCE_SHA" \
+              --title "Bedrock $VERSION — bootable Qwen ISO" --prerelease --latest=false --notes-file notes.md
+          fi
+          gh release view "$VERSION" --repo "$GH_REPO" --json url,tagName,isPrerelease,isDraft,assets | tee release.json
+          jq -e '.isDraft==false and .isPrerelease==true and (.assets|length)==3' release.json >/dev/null
+          for file in dist/*; do
+            name="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d " " -f1)"
+            jq -e --arg name "$name" --arg digest "$digest" '.assets | any(.name==$name and .state=="uploaded" and .digest==$digest)' release.json >/dev/null
+          done
