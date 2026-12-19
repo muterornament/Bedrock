@@ -1,0 +1,129 @@
+name: Publish Bedrock test release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: 'Successful Bedrock verification run ID on main'
+        required: true
+        type: string
+      version:
+        description: 'Prerelease version (for example v0.1.0-alpha.2)'
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: bedrock-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: ${{ inputs.source_run || '50476557667' }}
+      VERSION: ${{ inputs.version || 'v0.1.0-alpha.1' }}
+    steps:
+      - name: Verify release source and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > run.json
+          jq -e --arg repo "$GH_REPO" '
+            .name == "Bedrock verification" and
+            .head_branch == "main" and
+            .status == "completed" and .conclusion == "success" and
+            (.event == "push" or .event == "workflow_dispatch") and
+            ((.head_repository.full_name | ascii_downcase) == ($repo | ascii_downcase))
+          ' run.json >/dev/null
+          sha="$(jq -r .head_sha run.json)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          # Verify source is still reachable from the main branch.
+          status="$(gh api "repos/$GH_REPO/compare/$sha...main" --jq .status)"
+          [[ "$status" == "ahead" || "$status" == "identical" ]]
+          if gh release view "$VERSION" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "A release for $VERSION already exists; do not overwrite it."
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "Tag $VERSION already exists; refusing to reuse it."
+            exit 1
+          fi
+          printf 'SOURCE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+
+      - name: Download verified artifacts and check image hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p usb evidence efi dist
+          gh run download "$SOURCE_RUN" --repo "$GH_REPO" --name bedrock-qwen-bootable-usb --dir usb
+          gh run download "$SOURCE_RUN" --repo "$GH_REPO" --name bedrock-uefi-x86_64 --dir efi
+          for name in bedrock-qwen-reply bedrock-gateway-results bedrock-hardware-results bedrock-sandbox-results; do
+            gh run download "$SOURCE_RUN" --repo "$GH_REPO" --name "$name" --dir "evidence/$name"
+          done
+          (cd usb && sha256sum --check SHA256SUMS)
+          test "$(stat -c %s usb/bedrock-qwen-x86_64.img)" = 805306368
+          test -s usb/BOOT_USB.md -a -s usb/QWEN-LICENSE -a -s usb/BEDROCK-LICENSE
+          test -s efi/BOOTX64.EFI
+          jq -e '.passed == true and .model_transport == "esp" and .reply == "4"' evidence/bedrock-qwen-reply/qwen-esp-reply.json >/dev/null
+          jq -e '.response.choices[0].message.content == "4"' evidence/bedrock-gateway-results/gateway-results.json >/dev/null
+          jq -e '.execution.exit_code == 0 and .containers_cleaned == true' evidence/bedrock-sandbox-results/sandbox-results.json >/dev/null
+          printf 'Version: %s\nSource: %s\nVerification run: %s\n' "$VERSION" "$SOURCE_SHA" "$SOURCE_RUN" > usb/BUILD-INFO.txt
+          cp usb/BUILD-INFO.txt evidence/
+          cp usb/BEDROCK-LICENSE efi/LICENSE
+          printf '%s\n' 'Standalone EFI executable only; does not include the Qwen model. Use the bootable USB ZIP for full AI inference.' > efi/README.txt
+          (cd usb && zip -1 -q "../dist/Bedrock-$VERSION-x86_64-Qwen-USB.zip" bedrock-qwen-x86_64.img tokenizer.json QWEN-LICENSE BEDROCK-LICENSE BOOT_USB.md SHA256SUMS BUILD-INFO.txt)
+          (cd efi && zip -9 -q "../dist/Bedrock-$VERSION-x86_64-EFI.zip" BOOTX64.EFI LICENSE README.txt)
+          (cd evidence && zip -9 -q -r "../dist/Bedrock-$VERSION-test-results.zip" .)
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+
+      - name: Publish immutable versioned prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          # Bedrock $VERSION — physical hardware test
+
+          Experimental x86-64 UEFI bare-metal AI system. This release contains the exact
+          GPT/FAT32 image boot-tested by GitHub Actions on main, with the quantized
+          Qwen2.5-0.5B-Instruct model included.
+
+          ## Downloads
+          - **Qwen-USB.zip**: extract the ZIP, then flash the 768 MiB .img to a spare USB.
+          - **EFI.zip**: standalone EFI binary for developers; the model is not included.
+          - **test-results.zip**: Qwen replies, HTTPS/mTLS, hardware and sandbox results.
+          - **SHA256SUMS**: verify the downloaded ZIPs; the USB ZIP also has image/tokenizer checksums.
+
+          ## Test on a physical computer
+          Use a spare USB drive (2 GB or larger recommended). Flashing erases the selected device.
+          Select the USB through the UEFI boot menu. The unsigned image may require Secure Boot
+          to be temporarily disabled. See [BOOT_USB.md](https://github.com/$GH_REPO/blob/$SOURCE_SHA/BOOT_USB.md)
+          for recovery-key precautions and serial setup. On a supported framebuffer the boot
+          self-test displays QWEN TEST 2+2=4 PASS.
+
+          ## Verified and limitations
+          - Full CI passed: [verification run $SOURCE_RUN](https://github.com/$GH_REPO/actions/runs/$SOURCE_RUN).
+          - Native EFI model loading and real Transformer inference after ExitBootServices.
+          - Companion HTTPS/mTLS gateway and rootless sandbox API tested.
+          - Physical machines remain untested; an intermittent QEMU EFI disk timeout has been observed.
+          - CPU inference only; no native keyboard, guest network stack, GPU compute driver, or on-device tokenizer.
+          - Arbitrary prompts require a compatible COM1 serial link and companion computer.
+          - This is a development prerelease, not a production OS or public-internet service.
+
+          Tested source commit: $SOURCE_SHA
+          EOF
+          gh release create "$VERSION" dist/* --repo "$GH_REPO" --target "$SOURCE_SHA" \
+            --title "Bedrock $VERSION — UEFI Qwen hardware test" --prerelease --latest=false --notes-file notes.md
+          gh release view "$VERSION" --repo "$GH_REPO" --json url,tagName,isPrerelease,isDraft,assets | tee release.json
+          jq -e '.isPrerelease == true and .isDraft == false and (.assets | length) == 4' release.json >/dev/null
+          echo "Released $(jq -r .url release.json)" >> "$GITHUB_STEP_SUMMARY"
