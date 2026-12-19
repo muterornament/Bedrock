@@ -52,10 +52,30 @@ case "${1:-}" in
 esac
 
 model_args=()
+disk_args=(-drive format=raw,file=fat:rw:target/esp)
 if [[ -n "${BEDROCK_QWEN:-}" ]]; then
     [[ -r "$BEDROCK_QWEN" ]] || { echo "Cannot read model: $BEDROCK_QWEN" >&2; exit 1; }
-    model_args=(-fw_cfg "name=opt/bedrock/qwen,file=$BEDROCK_QWEN")
     RAM="${RAM:-1536M}"
+    case "${BEDROCK_MODEL_TRANSPORT:-fwcfg}" in
+        fwcfg) model_args=(-fw_cfg "name=opt/bedrock/qwen,file=$BEDROCK_QWEN") ;;
+        esp)
+            # A real GPT/FAT32 boot volume, not a host-side fw_cfg payload.
+            for tool in sgdisk mkfs.fat mmd mcopy; do
+                command -v "$tool" >/dev/null || { echo "Install gdisk, dosfstools and mtools." >&2; exit 1; }
+            done
+            image=target/model-esp.img
+            rm -f "$image"
+            truncate -s 768M "$image"
+            sgdisk --new=1:2048:1502047 --typecode=1:ef00 --change-name=1:BEDROCK "$image"
+            mkfs.fat -F 32 --offset=2048 -h 2048 "$image" 750000
+            volume="$image@@1048576"
+            mmd -i "$volume" ::/EFI ::/EFI/BOOT
+            mcopy -i "$volume" target/esp/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+            mcopy -i "$volume" "$BEDROCK_QWEN" ::/EFI/BOOT/QWEN.BRQ
+            disk_args=(-drive "format=raw,file=$image")
+            ;;
+        *) echo "BEDROCK_MODEL_TRANSPORT must be fwcfg or esp." >&2; exit 2 ;;
+    esac
 fi
 # Use KVM if explicitly selected; otherwise a portable TCG default.
 cpu_args=(-accel tcg -cpu max)
@@ -75,5 +95,5 @@ if [[ "${BEDROCK_TEST_HARDWARE:-0}" == 1 ]]; then
 fi
 exec "${QEMU:-qemu-system-x86_64}" -machine q35 -m "${RAM:-256M}" \
     "${cpu_args[@]}" "${model_args[@]}" "${hardware_args[@]}" \
-    "${firmware[@]}" -drive format=raw,file=fat:rw:target/esp \
+    "${firmware[@]}" "${disk_args[@]}" \
     "${terminal[@]}" -net none -no-reboot

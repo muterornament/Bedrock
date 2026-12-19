@@ -81,3 +81,22 @@ covered by Rust unit tests, not hardware passthrough.
 For manual testing, choose the virtual display with
 `BEDROCK_VGA=virtio bash scripts/run.sh`. To attach additional test-only
 storage and USB devices use `BEDROCK_TEST_HARDWARE=1`.
+
+## Native firmware model storage
+
+A BRQ1 Qwen model can be stored beside the EFI executable as
+`/EFI/BOOT/QWEN.BRQ` on the same FAT EFI boot volume. Bedrock opens the
+loaded image's device through EFI Simple File System, uses the firmware's
+existing storage driver to read the pinned-format model into loader-owned
+RAM, validates the fixed size/header, closes the file handles, then exits
+Boot Services and performs real inference. QEMU's fw_cfg DMA is optional
+and only probed for recognized QEMU/KVM hypervisors.
+
+The ESP is read-only from Bedrock's perspective. It never formats, partitions,
+or flashes physical storage. This path removes QEMU-specific model injection
+for machines with a compatible x86-64 UEFI implementation and COM1-compatible
+serial console. Native physical hardware still requires validation.
+
+CI creates a disposable GPT/FAT32 image, copies the EFI binary and model
+onto it, boots from it, and verifies inference with no fw_cfg model payload.
+A successful boot logs `source=uefi-filesystem`.

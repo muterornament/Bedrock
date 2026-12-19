@@ -38,6 +38,7 @@ pub struct SystemTable {
     configuration_table: *mut c_void,
 }
 
+type FreePages = unsafe extern "efiapi" fn(u64, usize) -> Status;
 type AllocatePages = unsafe extern "efiapi" fn(u32, u32, usize, *mut u64) -> Status;
 
 type GetMemoryMap = unsafe extern "efiapi" fn(
@@ -57,7 +58,7 @@ struct BootServices {
     header: TableHeader,
     unused_before_allocate: [usize; 2],
     allocate_pages: AllocatePages,
-    free_pages: usize,
+    free_pages: FreePages,
     get_memory_map: GetMemoryMap,
     allocate_pool: usize,
     free_pool: FreePool,
@@ -190,4 +191,21 @@ pub unsafe fn console_protocol(table: *mut SystemTable, guid: &Guid) -> Option<*
     if (bs.locate_protocol)(guid, ptr::null_mut(), &mut interface) == SUCCESS && !interface.is_null() {
         Some(interface)
     } else { None }
+}
+
+/// Obtain one protocol interface for a known handle, before boot handoff.
+pub unsafe fn handle_protocol(table: *mut SystemTable, handle: Handle, guid: &Guid) -> Option<*mut c_void> {
+    if table.is_null() || (*table).boot_services.is_null() || handle.is_null() { return None; }
+    let bs = &*(*table).boot_services;
+    let mut interface = ptr::null_mut();
+    if (bs.handle_protocol)(handle,guid,&mut interface) == SUCCESS && !interface.is_null() {
+        Some(interface)
+    } else { None }
+}
+
+/// Release a failed model allocation while boot services are still available.
+pub unsafe fn free_model(table: *mut SystemTable, addr: *mut u8, bytes: usize) {
+    if !table.is_null() && !(*table).boot_services.is_null() && !addr.is_null() {
+        let _ = ((*(*table).boot_services).free_pages)(addr as u64,(bytes+4095)/4096);
+    }
 }

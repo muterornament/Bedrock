@@ -32,6 +32,7 @@ def main():
     parser.add_argument("--model", type=Path, default=ROOT / "target/qwen.brq")
     parser.add_argument("--tokenizer", type=Path, default=ROOT / "target/qwen/tokenizer.json")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)
+    parser.add_argument("--transport",choices=("fwcfg","esp"),default="fwcfg")
     parser.add_argument("--suite", action="store_true", help="run independent prompts and verify KV cache isolation")
     parser.add_argument("--max-new-tokens", type=int, default=8)
     parser.add_argument("--expect", default=None, help="case-insensitive required substring")
@@ -47,7 +48,7 @@ def main():
         if not ids or not 1 <= budget <= 64 - len(ids):
             raise ValueError("prompt plus output must fit the guest's 64-token context")
         prepared.append((name, prompt, budget, expected, ids))
-    env = {**os.environ, "BEDROCK_QWEN": str(args.model.resolve())}
+    env = {**os.environ, "BEDROCK_QWEN": str(args.model.resolve()), "BEDROCK_MODEL_TRANSPORT": args.transport}
     with subprocess.Popen(
         ["bash", str(ROOT / "scripts/run.sh"), "--headless"],
         cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -77,6 +78,9 @@ def main():
             boot = read_prompt(180)
             if b"OK boot-services-exited" not in boot or b"OK llm-ready model=Qwen2.5-0.5B-Instruct" not in boot:
                 raise RuntimeError("the booted guest did not load the Qwen model")
+            source = b"source=uefi-filesystem" if args.transport == "esp" else b"source=fwcfg"
+            if source not in boot:
+                raise RuntimeError(f"the guest did not use the requested model transport: {args.transport}")
             def request(command, timeout):
                 process.stdin.write(command.encode("ascii") + b"\n")
                 process.stdin.flush()
@@ -116,6 +120,7 @@ def main():
                     "reply": reply, "generation_seconds": round(time.monotonic()-started, 3),
                     "expected_substring": expected, "passed": passed,
                     "execution": "Bedrock QEMU guest, after ExitBootServices, BRQ1 int8",
+                    "model_transport": args.transport,
                 }
                 results.append(result)
                 if not passed:

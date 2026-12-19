@@ -95,3 +95,17 @@ then `OK generation-done count=N` and the next prompt.
 The test harness is the recommended text interface; it applies the tokenizer
 and decodes the generated IDs. It does not invent an answer when the guest
 fails.
+
+### Model from the UEFI boot volume
+
+To test the hardware-oriented firmware filesystem transport instead of QEMU's
+fw_cfg model injection, install `gdisk dosfstools mtools` and run:
+
+```bash
+.venv/bin/python tests/qwen_boot.py --transport esp --prompt "What is 2 + 2? Answer with a number." --expect 4
+```
+
+This prepares a disposable GPT/FAT32 disk image, stores the original exported
+BRQ1 weights beside BOOTX64.EFI as QWEN.BRQ, and boots it. Bedrock must read
+those weights through UEFI's storage/filesystem protocol, exit Boot Services,
+then generate the answer. CI also records this independent transport result.

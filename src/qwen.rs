@@ -14,6 +14,10 @@ const KV: usize = KV_HEADS * HEAD;
 pub const VOCAB: usize = 151936;
 pub const CONTEXT: usize = 64;
 pub const EOS: u32 = 151645;
+const LAYER_BYTES: usize = 2*DIM*4 + (2*DIM+2*KV)*(DIM+4) + (DIM+2*KV)*4
+    + 2*FF*(DIM+4) + DIM*(FF+4);
+pub const MODEL_BYTES: usize = 8 + VOCAB*(DIM+4) + LAYERS*LAYER_BYTES
+    + DIM*4 + 2*CONTEXT*(HEAD/2)*4;
 const END_OF_TEXT: u32 = 151643;
 
 #[derive(Debug, PartialEq, Eq)]

@@ -4,6 +4,7 @@
 mod serial;
 mod fwcfg;
 mod firmware_hw;
+mod firmware_model;
 mod uefi;
 
 use bedrock::{
@@ -26,20 +27,23 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
     let hw = firmware_hw::survey(table);
     firmware_hw::summary(&mut uart,&hw);
     firmware_hw::display(&mut uart,&hw);
-    // Acquire the model before the final UEFI memory-map key is obtained.
-    let payload = match fwcfg::find(b"opt/bedrock/qwen") {
-        Ok(Some(file)) => {
-            let _ = writeln!(uart, "OK llm-transfer bytes={}", file.size);
-            match uefi::allocate_model(table, file.size) {
-                Ok(addr) => match fwcfg::read(file, addr) {
-                    Ok(()) => Some(slice::from_raw_parts(addr, file.size)),
-                    Err(error) => { let _ = writeln!(uart, "ERR llm-transfer {:?}", error); None }
-                },
-                Err(status) => { let _ = writeln!(uart, "ERR llm-allocation {:#x}", status); None }
-            }
+    // Prefer the boot volume's native firmware storage driver. The QEMU-only
+    // transport is a fallback for virtual machines with a known hypervisor.
+    let payload = match firmware_model::load(image,table) {
+        Ok(Some(data)) => {
+            let _ = writeln!(uart,"OK llm-transfer source=uefi-filesystem bytes={}",data.len());
+            Some(data)
         }
+        Ok(None) if fwcfg_available() => load_fwcfg(&mut uart,table),
         Ok(None) => None,
-        Err(error) => { let _ = writeln!(uart, "ERR fwcfg {:?}", error); None }
+        Err(error) => {
+            // Invalid present model is not silently replaced by a different one.
+            match error {
+                firmware_model::Error::Firmware(status) => { let _=writeln!(uart,"ERR filesystem-model firmware={:#x}",status); }
+                _ => { let _=writeln!(uart,"ERR filesystem-model {:?}",error); }
+            }
+            None
+        }
     };
     let memory = match uefi::exit_boot_services(image, table) {
         Ok(memory) => memory,
@@ -62,6 +66,38 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Err(error) => { let _ = writeln!(uart, "ERR llm-model {:?}", error); None }
     });
     server(uart, memory, llm.as_ref(), &hw)
+}
+
+fn fwcfg_available() -> bool {
+    if __cpuid(1).ecx & (1<<31) == 0 { return false; }
+    let leaf = __cpuid(0x40000000);
+    let mut name = [0u8;12];
+    name[..4].copy_from_slice(&leaf.ebx.to_le_bytes());
+    name[4..8].copy_from_slice(&leaf.ecx.to_le_bytes());
+    name[8..].copy_from_slice(&leaf.edx.to_le_bytes());
+    &name == b"TCGTCGTCGTCG" || &name[..9] == b"KVMKVMKVM"
+}
+
+unsafe fn load_fwcfg(uart: &mut Serial,table: *mut uefi::SystemTable) -> Option<&'static [u8]> {
+    match fwcfg::find(b"opt/bedrock/qwen") {
+        Ok(Some(file)) if file.size == qwen::MODEL_BYTES => {
+            let _ = writeln!(uart,"OK llm-transfer source=fwcfg bytes={}",file.size);
+            match uefi::allocate_model(table,file.size) {
+                Ok(addr) => match fwcfg::read(file,addr) {
+                    Ok(()) => Some(slice::from_raw_parts(addr,file.size)),
+                    Err(error) => {
+                        uefi::free_model(table,addr,file.size);
+                        let _ = writeln!(uart,"ERR llm-transfer {:?}",error);
+                        None
+                    }
+                },
+                Err(status) => { let _ = writeln!(uart,"ERR llm-allocation {:#x}",status); None }
+            }
+        }
+        Ok(Some(_)) => { let _ = writeln!(uart,"ERR invalid-model-size"); None }
+        Ok(None) => None,
+        Err(error) => { let _ = writeln!(uart,"ERR fwcfg {:?}",error); None }
+    }
 }
 
 unsafe fn init_simd() {

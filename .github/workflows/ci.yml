@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install firmware and emulator
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf gdisk dosfstools mtools
       - name: Install Rust target and Python model export tools
         run: |
           rustup target add x86_64-unknown-uefi
@@ -69,10 +69,13 @@ jobs:
             .venv/bin/python tests/qwen_boot.py --prompt "$TEST_PROMPT"
           else
             .venv/bin/python tests/qwen_boot.py --suite
+            .venv/bin/python tests/qwen_boot.py --transport esp --prompt 'What is 2 + 2? Answer with a number.' --expect 4 --output target/qwen-esp-reply.json
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: bedrock-qwen-reply
-          path: target/qwen-reply.json
+          path: |
+            target/qwen-reply.json
+            target/qwen-esp-reply.json
           if-no-files-found: ignore
