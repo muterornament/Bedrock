@@ -2,12 +2,10 @@
 """Boot with user-provided model files, switch models, reject bad files, lock inference."""
 import json
 import os
-import re
 import selectors
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -28,9 +26,13 @@ def main():
             (models/f"{name}.brm").write_bytes(bytes.fromhex(command.split()[1]))
         (models/"broken.brm").write_bytes(b"BRM1\x00\x00\x00\x00")
         (models/"sarvam.gguf").write_bytes(b"GGUF")
+        # Build the actual writable GPT/FAT image and boot it instead of QEMU's
+        # synthetic directory drive. This also verifies the user-facing builder.
+        subprocess.run(["bash", "scripts/build_models_usb.sh", *map(str,sorted(models.iterdir()))],
+                       cwd=ROOT,check=True)
         with subprocess.Popen(["bash",str(ROOT/"scripts/run.sh"),"--headless"],
             cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-            env={**os.environ,"RAM":"512M"},bufsize=0) as p, selectors.DefaultSelector() as poll:
+            env={**os.environ,"RAM":"512M","BEDROCK_BOOT_IMAGE":"target/bedrock-models-x86_64.img"},bufsize=0) as p, selectors.DefaultSelector() as poll:
             poll.register(p.stdout,selectors.EVENT_READ)
             buffer = bytearray()
             def read_prompt(timeout=15):

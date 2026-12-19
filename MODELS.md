@@ -28,7 +28,8 @@ bash scripts/build_models_usb.sh
 bash scripts/build_models_usb.sh /path/to/classifier.brm /path/to/model.brq
 ```
 
-Output: `target/bedrock-models-x86_64.img` (regular file only). Boot the
+Output: `target/bedrock-models-x86_64.img` (regular file only).
+CI publishes a boot-tested model-empty image as the `bedrock-model-optional-usb` artifact. Boot the
 image with UEFI in your VM; transfer to a USB using a disk-image writer only
 after carefully verifying the removable device. A physical drive write
 erases that drive. Use a spare USB, not your system disk. Optical ISOs are
@@ -63,8 +64,16 @@ Files added after boot require a reboot.
 
 BRQ1 requires matching architecture, tensor layout, tokenizer, vocabulary and
 64-token context. Merely renaming a GGUF or safetensors file will not convert it.
-The current Qwen exporter is pinned to the known regression checkpoint; other
-weights must be exported to the exact BRQ1 layout. No arbitrary-architecture
+The default exporter downloads the pinned regression checkpoint, but the
+same converter can export a local, architecture-compatible single-file
+safetensors checkpoint without downloading a model:
+
+```sh
+python scripts/prepare_qwen.py --offline --cache /path/to/local-checkpoint --output my-model.brq
+```
+
+The input directory must contain a matching `config.json` and
+`model.safetensors`. The tokenizer must match the checkpoint. No arbitrary-architecture
 LLM or Sarvam weights are supported yet. Use the host tokenizer matching your
 weights. The current HTTPS chat gateway is specifically configured for the
 pinned Qwen tokenizer/identifier; custom selection is via BRP1 serial.

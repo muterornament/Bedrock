@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--model", type=Path, default=ROOT / "target/qwen.brq")
     parser.add_argument("--tokenizer", type=Path, default=ROOT / "target/qwen/tokenizer.json")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)
-    parser.add_argument("--transport",choices=("fwcfg","esp"),default="fwcfg")
+    parser.add_argument("--transport",choices=("fwcfg","esp","catalog"),default="fwcfg")
     parser.add_argument("--suite", action="store_true", help="run independent prompts and verify KV cache isolation")
     parser.add_argument("--max-new-tokens", type=int, default=8)
     parser.add_argument("--expect", default=None, help="case-insensitive required substring")
@@ -76,17 +76,30 @@ def main():
 
         try:
             boot = read_prompt(180)
-            if b"OK boot-services-exited" not in boot or b"OK llm-ready model=Qwen2.5-0.5B-Instruct" not in boot:
-                raise RuntimeError("the booted guest did not load the Qwen model")
-            if b"OK qwen-boot-self-test=passed" not in boot:
-                raise RuntimeError("guest boot-time Qwen arithmetic self-test failed")
-            source = b"source=uefi-filesystem" if args.transport == "esp" else b"source=fwcfg"
+            if b"OK boot-services-exited" not in boot:
+                raise RuntimeError("the guest did not complete the boot handoff")
+            if args.transport == "catalog":
+                expected = ("OK llm-ready model="+args.model.name+" format=BRQ1").encode().lower()
+                if expected not in boot.lower() or b"OK qwen-boot-self-test=" in boot:
+                    raise RuntimeError("the guest did not select the supplied catalog model")
+            else:
+                if b"OK llm-ready model=Qwen2.5-0.5B-Instruct" not in boot:
+                    raise RuntimeError("the booted guest did not load the Qwen model")
+                if b"OK qwen-boot-self-test=passed" not in boot:
+                    raise RuntimeError("guest boot-time Qwen arithmetic self-test failed")
+            source = b"source=uefi-filesystem" if args.transport in ("esp","catalog") else b"source=fwcfg"
             if source not in boot:
                 raise RuntimeError(f"the guest did not use the requested model transport: {args.transport}")
             def request(command, timeout):
                 process.stdin.write(command.encode("ascii") + b"\n")
                 process.stdin.flush()
                 return read_prompt(timeout)
+            if args.transport == "catalog":
+                listing = request("models",12).lower()
+                assert ("name="+args.model.name).encode().lower() in listing
+                assert b"format=brq1 state=ready" in listing
+                assert b"OK model-selected" in request("use "+args.model.name,30)
+                assert b"OK format=BRQ1" in request("model",12)
 
             results = []
             failures = []
@@ -117,7 +130,7 @@ def main():
                 if name == "arithmetic":
                     passed = bool(re.search(r"(?<![0-9])4(?![0-9])", reply))
                 result = {
-                    "case": name, "model": "Qwen/Qwen2.5-0.5B-Instruct", "prompt": prompt,
+                    "case": name, "model": args.model.name if args.transport == "catalog" else "Qwen/Qwen2.5-0.5B-Instruct", "prompt": prompt,
                     "prompt_token_ids": ids, "generated_token_ids": generated,
                     "reply": reply, "generation_seconds": round(time.monotonic()-started, 3),
                     "expected_substring": expected, "passed": passed,

@@ -18,15 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install firmware and emulator
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf gdisk dosfstools mtools
       - name: Install Rust target
         run: rustup target add x86_64-unknown-uefi
       - name: Test shared Rust library
         run: cargo test --locked --lib --target x86_64-unknown-linux-gnu
       - name: Test converter and gateway validation
         run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - name: Build and exercise UEFI image
-        run: python3 tests/smoke.py
+      - name: Build and boot model-optional USB image
+        run: |
+          bash scripts/build_models_usb.sh
+          mv target/bedrock-models-x86_64.img target/bedrock-empty-x86_64.img
+          BEDROCK_BOOT_IMAGE=target/bedrock-empty-x86_64.img python3 tests/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-model-optional-usb
+          path: target/bedrock-empty-x86_64.img
+          compression-level: 1
+          if-no-files-found: error
       - name: Boot user models and exercise fail-closed safety guard
         run: python3 tests/model_discovery_boot.py
       - uses: actions/upload-artifact@v4
@@ -98,6 +107,9 @@ jobs:
           path: target/usb-release/
           compression-level: 1
           if-no-files-found: error
+      - name: Boot BRQ1 selected by filename from user model catalog
+        run: |
+          BEDROCK_ACCEL=tcg .venv/bin/python tests/qwen_boot.py --transport catalog --prompt 'What is 2 + 2? Answer with a number.' --expect 4 --output target/qwen-catalog-reply.json
       - name: Verify actual Qwen completion through HTTPS with mutual TLS
         run: |
           if [ -e /dev/kvm ]; then
@@ -118,6 +130,7 @@ jobs:
           path: |
             target/qwen-reply.json
             target/qwen-esp-reply.json
+            target/qwen-catalog-reply.json
           if-no-files-found: ignore
 
 

@@ -73,6 +73,11 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
             }
         }
     }
+    for e in catalog.entries[..catalog.len].iter().flatten() {
+        if e.state == State::Ready && e.name() != "FWCFG.BRQ" {
+            let _ = writeln!(uart,"OK model-transfer source=uefi-filesystem name={} bytes={}",e.name(),e.bytes);
+        }
+    }
     let selected = catalog.first_ready();
     let mut self_test = None;
     if let Some(index) = selected {

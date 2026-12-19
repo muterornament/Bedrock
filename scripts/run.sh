@@ -53,6 +53,10 @@ esac
 
 model_args=()
 disk_args=(-drive format=raw,file=fat:rw:target/esp)
+if [[ -n "${BEDROCK_BOOT_IMAGE:-}" ]]; then
+    [[ -f "$BEDROCK_BOOT_IMAGE" ]] || { echo "Expected a regular boot image file" >&2; exit 2; }
+    disk_args=(-drive "format=raw,snapshot=on,file=$BEDROCK_BOOT_IMAGE")
+fi
 if [[ -n "${BEDROCK_QWEN:-}" ]]; then
     [[ -r "$BEDROCK_QWEN" ]] || { echo "Cannot read model: $BEDROCK_QWEN" >&2; exit 1; }
     RAM="${RAM:-1536M}"
@@ -62,7 +66,11 @@ if [[ -n "${BEDROCK_QWEN:-}" ]]; then
             bash scripts/build_usb.sh "$BEDROCK_QWEN"
             disk_args=(-drive "format=raw,snapshot=on,file=target/model-esp.img")
             ;;
-        *) echo "BEDROCK_MODEL_TRANSPORT must be fwcfg or esp." >&2; exit 2 ;;
+        catalog)
+            bash scripts/build_models_usb.sh "$BEDROCK_QWEN"
+            disk_args=(-drive "format=raw,snapshot=on,file=target/bedrock-models-x86_64.img")
+            ;;
+        *) echo "BEDROCK_MODEL_TRANSPORT must be fwcfg, esp or catalog." >&2; exit 2 ;;
     esac
 fi
 # Use KVM if explicitly selected; otherwise a portable TCG default.
