@@ -7,3 +7,6 @@ pub mod model;
 pub mod protocol;
 pub mod qwen;
 pub mod hardware;
+
+pub mod catalog;
+pub mod safety;

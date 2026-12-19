@@ -59,7 +59,7 @@ impl Surface {
 
 /// The firmware-supplied linear framebuffer stays mapped by the inherited
 /// page tables. No direct access on BLT-only or invalid modes.
-pub unsafe fn show(display: Option<Display>, model: Option<bool>) -> bool {
+pub unsafe fn show(display: Option<Display>, model: Option<bool>, selected: bool, safe: bool) -> bool {
     let Some(mut s) = display.and_then(Surface::new) else {return false;};
     let bg=s.color(12,19,28); let fg=s.color(234,241,247); let accent=s.color(93,220,172);
     let error=s.color(255,166,110);
@@ -69,8 +69,9 @@ pub unsafe fn show(display: Option<Display>, model: Option<bool>) -> bool {
     match model {
         Some(true) => s.text(20,86,2,b"QWEN TEST 2+2=4 PASS",accent),
         Some(false) => s.text(20,86,2,b"QWEN TEST FAILED",error),
-        None => s.text(20,86,2,b"NO QWEN MODEL",error),
+        None if selected => s.text(20,86,2,b"MODEL DETECTED",accent),
+        None => s.text(20,86,2,b"NO MODEL DEMO ONLY",error),
     }
-    s.text(20,116,2,b"SERIAL API ONLY",fg);
+    s.text(20,116,2,if safe {b"SERIAL API ONLY"} else {b"SAFETY LOCKED  "},if safe {fg} else {error});
     true
 }

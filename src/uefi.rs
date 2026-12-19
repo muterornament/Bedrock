@@ -138,6 +138,16 @@ pub unsafe fn exit_boot_services(
     Err(last)
 }
 
+/// Snapshot available conventional RAM before reserving model pages.
+pub unsafe fn free_memory(table: *mut SystemTable) -> Option<u64> {
+    if table.is_null() || (*table).boot_services.is_null() { return None; }
+    let buffer = ptr::addr_of_mut!(MAP.0).cast::<u8>();
+    let (mut size, mut key, mut stride, mut version) = (MAP_CAPACITY,0,0,0);
+    let result = ((*(*table).boot_services).get_memory_map)(&mut size,buffer.cast(),&mut key,&mut stride,&mut version);
+    if result != SUCCESS || size > MAP_CAPACITY || version != 1 { return None; }
+    Some(summarize(slice::from_raw_parts(buffer,size),stride).ok()?.conventional_bytes())
+}
+
 /// Reserve page-aligned loader-owned RAM before the final memory-map handoff.
 /// UEFI x86-64 identity maps this memory; the current kernel preserves those
 /// page tables and does not reclaim loader regions.

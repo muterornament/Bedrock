@@ -8,6 +8,15 @@ Stage 0 was a UEFI hello-world. Stage 1 is a small, freestanding x86-64 inferenc
 service: it leaves UEFI Boot Services, reports CPU and memory information, and
 runs inference requests on the CPU through a polled serial transport.
 
+## Bring your own model
+
+Copy model files to `EFI/BOOT/MODELS/` on the writable boot volume. Bedrock
+automatically discovers compatible BRM1 and BRQ1 files, reports unsupported
+formats, and lets you choose a model with `models` and `use <id|filename>`.
+No Qwen weights are embedded in the firmware; the pinned Qwen CI fixture is
+optional. The model-optional USB builder and the fail-closed inference
+interlock are documented in [MODELS.md](MODELS.md).
+
 ## Experimental Qwen chat/instruction inference
 
 Bedrock also has a fixed-architecture native Qwen2.5-0.5B-Instruct transformer

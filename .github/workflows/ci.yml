@@ -27,6 +27,14 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Build and exercise UEFI image
         run: python3 tests/smoke.py
+      - name: Boot user models and exercise fail-closed safety guard
+        run: python3 tests/model_discovery_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-model-discovery-results
+          path: target/model-discovery-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4

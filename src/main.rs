@@ -9,6 +9,8 @@ mod status_screen;
 mod uefi;
 
 use bedrock::{
+    catalog::{self, Catalog, Entry, Kind, State},
+    safety::{Guard, Fault},
     memory::MemorySummary,
     hardware::Inventory,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
@@ -28,24 +30,20 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
     let hw = firmware_hw::survey(table);
     firmware_hw::summary(&mut uart,&hw);
     firmware_hw::display(&mut uart,&hw);
-    // Prefer the boot volume's native firmware storage driver. The QEMU-only
-    // transport is a fallback for virtual machines with a known hypervisor.
-    let payload = match firmware_model::load(image,table) {
-        Ok(Some(data)) => {
-            let _ = writeln!(uart,"OK llm-transfer source=uefi-filesystem bytes={}",data.len());
-            Some(data)
-        }
-        Ok(None) if fwcfg_available() => load_fwcfg(&mut uart,table),
-        Ok(None) => None,
+    let mut catalog = match firmware_model::discover(image,table) {
+        Ok(catalog) => catalog,
         Err(error) => {
-            // Invalid present model is not silently replaced by a different one.
-            match error {
-                firmware_model::Error::Firmware(status) => { let _=writeln!(uart,"ERR filesystem-model firmware={:#x}",status); }
-                _ => { let _=writeln!(uart,"ERR filesystem-model {:?}",error); }
-            }
-            None
+            let _ = writeln!(uart,"ERR filesystem-model {:?}",error);
+            let mut c = Catalog::new(); c.truncated = true; c
         }
     };
+    if catalog.len == 0 && !catalog.truncated && fwcfg_available() {
+        if let Some(data) = load_fwcfg(&mut uart,table) {
+            let mut e = Entry::new("FWCFG.BRQ",Kind::Transformer,data.len() as u64).unwrap();
+            e.legacy = true; e.data = Some(data); e.state = State::Ready;
+            catalog.push(e);
+        }
+    }
     let memory = match uefi::exit_boot_services(image, table) {
         Ok(memory) => memory,
         Err(status) => {
@@ -56,41 +54,64 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         }
     };
     let _ = writeln!(uart, "OK boot-services-exited");
-    // This Rust target has a soft-float ABI. Set up the SSE state explicitly
-    // after leaving firmware services; the transformer uses asm SSE2.
-    if payload.is_some() { init_simd(); }
-    let llm = payload.and_then(|data| match Qwen::parse(data) {
-        Ok(model) => {
-            let _ = writeln!(uart, "OK llm-ready model=Qwen2.5-0.5B-Instruct format=BRQ1 context={}", qwen::CONTEXT);
-            Some(model)
+    let mut guard = Guard::new();
+    let thermal = thermal_supported();
+    if !simd_supported() { guard.latch(Fault::CpuUnsupported); }
+    let _ = writeln!(uart,"OK thermal-monitor={}",if thermal {"intel-dts-read-only"} else {"unavailable"});
+    poll_safety(&mut uart,&mut guard,thermal);
+    // SSE is initialized only on a CPU advertising the required instructions.
+    if guard.allowed() && catalog.entries[..catalog.len].iter().flatten().any(|e| e.kind == Kind::Transformer && e.data.is_some()) {
+        init_simd();
+    }
+    for e in catalog.entries[..catalog.len].iter_mut().flatten() {
+        check_thermal(&mut uart,&mut guard,thermal);
+        if e.kind == Kind::Transformer && e.state == State::Ready {
+            if !guard.allowed() || e.data.and_then(|data| Qwen::parse(data).ok()).is_none() {
+                e.state = State::Invalid; e.data = None;
+            } else if e.legacy && e.name() != "FWCFG.BRQ" {
+                let _ = writeln!(uart,"OK llm-transfer source=uefi-filesystem bytes={}",e.bytes);
+            }
         }
-        Err(error) => { let _ = writeln!(uart, "ERR llm-model {:?}", error); None }
-    });
-    // A real deterministic inference check also gives a visible result on
-    // systems without an accessible serial connector.
-    let self_test = llm.as_ref().map(|model| {
-        let passed = qwen_boot_self_test(model);
-        let _ = writeln!(uart,"OK qwen-boot-self-test={}",if passed {"passed"} else {"failed"});
-        passed
-    });
-    let visible = status_screen::show(hw.display,self_test);
+    }
+    let selected = catalog.first_ready();
+    let mut self_test = None;
+    if let Some(index) = selected {
+        let e = catalog.get(index).unwrap();
+        if e.kind == Kind::Transformer {
+            let _ = writeln!(uart,"OK llm-ready model={} format=BRQ1 context={}",
+                if e.legacy {"Qwen2.5-0.5B-Instruct"} else {e.name()},qwen::CONTEXT);
+            // Only the legacy pinned-model route has the known-answer test.
+            if e.legacy {
+                let model = Qwen::parse(e.data.unwrap()).unwrap();
+                let passed = qwen_boot_self_test(&model,&mut uart,&mut guard,thermal);
+                let _ = writeln!(uart,"OK qwen-boot-self-test={}",if passed {"passed"} else {"failed"});
+                self_test = Some(passed);
+            }
+        }
+    }
+    let visible = status_screen::show(hw.display,self_test,selected.is_some(),guard.allowed());
     let _ = writeln!(uart,"OK status-screen={}",if visible {"drawn"} else {"unavailable"});
-    server(uart, memory, llm.as_ref(), &hw)
+    server(uart, memory, &catalog, selected, &hw, guard, thermal)
 }
 
 // Tokenized Qwen chat prompt: What is 2 + 2? Answer with a number.
 // Run the actual transformer and verify the greedy token for "4" and EOS.
-fn qwen_boot_self_test(model: &Qwen<'_>) -> bool {
+fn qwen_boot_self_test(model: &Qwen<'_>,uart: &mut Serial,guard: &mut Guard,thermal: bool) -> bool {
     let ids = [151644,872,198,3838,374,220,17,488,220,17,30,21806,448,264,1372,13,151645,198,151644,77091,198];
     let scratch = unsafe { &mut *ptr::addr_of_mut!(LLM_SCRATCH) };
     let mut last = None;
     for (pos,token) in ids.iter().enumerate() {
-        match model.forward(*token,pos,scratch,pos+1==ids.len()) {
-            Ok(t)=>last=t, Err(_)=>return false,
+        if !poll_safety(uart,guard,thermal) { return false; }
+        match model.forward_guarded(*token,pos,scratch,pos+1==ids.len(),|| poll_safety(uart,guard,thermal)) {
+            Ok(t)=>last=t, Err(_)=>{ guard.latch(Fault::Computation); return false; },
         }
     }
     if last != Some(19) {return false;}
-    matches!(model.forward(19,ids.len(),scratch,true),Ok(Some(t)) if qwen::is_stop(t))
+    if !poll_safety(uart,guard,thermal) { return false; }
+    match model.forward_guarded(19,ids.len(),scratch,true,|| poll_safety(uart,guard,thermal)) {
+        Ok(Some(t)) => qwen::is_stop(t),
+        _ => { guard.latch(Fault::Computation); false }
+    }
 }
 
 fn fwcfg_available() -> bool {
@@ -106,6 +127,9 @@ fn fwcfg_available() -> bool {
 unsafe fn load_fwcfg(uart: &mut Serial,table: *mut uefi::SystemTable) -> Option<&'static [u8]> {
     match fwcfg::find(b"opt/bedrock/qwen") {
         Ok(Some(file)) if file.size == qwen::MODEL_BYTES => {
+            if catalog::charge(file.size as u64).unwrap_or(u64::MAX) > catalog::budget(uefi::free_memory(table).unwrap_or(0)) {
+                let _ = writeln!(uart,"ERR llm-memory-limit"); return None;
+            }
             let _ = writeln!(uart,"OK llm-transfer source=fwcfg bytes={}",file.size);
             match uefi::allocate_model(table,file.size) {
                 Ok(addr) => match fwcfg::read(file,addr) {
@@ -123,6 +147,41 @@ unsafe fn load_fwcfg(uart: &mut Serial,table: *mut uefi::SystemTable) -> Option<
         Ok(None) => None,
         Err(error) => { let _ = writeln!(uart,"ERR fwcfg {:?}",error); None }
     }
+}
+
+fn simd_supported() -> bool {
+    __cpuid(0).eax >= 1 && (__cpuid(1).edx & ((1<<24)|(1<<25)|(1<<26))) == ((1<<24)|(1<<25)|(1<<26))
+}
+
+// Intel SDM: CPUID.06H:EAX[0] enumerates the digital thermal sensor.
+// Never probe unadvertised MSRs, other vendors, or virtual machines.
+fn thermal_supported() -> bool {
+    let cpu = __cpuid(0);
+    cpu.eax >= 6 && cpu.ebx == u32::from_le_bytes(*b"Genu")
+        && cpu.edx == u32::from_le_bytes(*b"ineI") && cpu.ecx == u32::from_le_bytes(*b"ntel")
+        && __cpuid(1).edx & (1<<5) != 0 && __cpuid(1).ecx & (1<<31) == 0
+        && __cpuid(6).eax & 1 != 0
+}
+fn check_thermal(uart: &mut Serial,guard: &mut Guard,thermal: bool) {
+    if thermal {
+        let low: u32; let high: u32;
+        unsafe { core::arch::asm!("rdmsr",in("ecx") 0x19cu32,out("eax") low,out("edx") high,options(nomem,nostack)); }
+        let status = (u64::from(high)<<32)|u64::from(low);
+        // Thermal alert stops ALL CPU work, even if an earlier fault was latched.
+        if status & ((1<<0)|(1<<2)|(1<<4)) != 0 {
+            guard.observe_thermal(status);
+            let _ = writeln!(uart,"FATAL safety thermal-alert cpu-halted");
+            halt();
+        }
+    }
+}
+fn poll_safety(uart: &mut Serial,guard: &mut Guard,thermal: bool) -> bool {
+    check_thermal(uart,guard,thermal);
+    if let Some(fault) = guard.fault() {
+        let _ = writeln!(uart,"ERR safety-locked reason={:?}",fault);
+        return false;
+    }
+    true
 }
 
 unsafe fn init_simd() {
@@ -165,10 +224,15 @@ fn cpu_features(uart: &mut Serial) {
         (leaf.ecx>>26)&1,(leaf.ecx>>28)&1,(ext>>5)&1,(ext>>16)&1,(leaf.ebx>>16)&255);
 }
 
-fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>, hw: &Inventory) -> ! {
+fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut selected: Option<usize>, hw: &Inventory, mut guard: Guard, thermal: bool) -> ! {
     let mut active = [0u8; MAX_MODEL_BYTES];
     active[..DEFAULT_MODEL.len()].copy_from_slice(DEFAULT_MODEL);
     let mut active_len = DEFAULT_MODEL.len();
+    let mut llm = None;
+    if let Some(index) = selected {
+        activate(catalog.get(index).unwrap(),&mut active,&mut active_len,&mut llm);
+    }
+    list_models(&mut uart,catalog,selected);
     let mut candidate = [0u8; MAX_MODEL_BYTES];
     let mut line = [0u8; MAX_LINE];
     let mut len = 0;
@@ -179,7 +243,18 @@ fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>, hw: &
     info(&mut uart, memory);
     let _ = write!(uart, "bedrock> ");
     loop {
-        let byte = uart.read();
+        let byte = if thermal {
+            // Monitor while waiting for input as well as during inference.
+            loop {
+                check_thermal(&mut uart,&mut guard,thermal);
+                let mut received = None;
+                for _ in 0..4096 {
+                    if let Some(byte) = uart.try_read() { received = Some(byte); break; }
+                    core::hint::spin_loop();
+                }
+                if let Some(byte) = received { break byte; }
+            }
+        } else { uart.read() };
         // Support both CRLF and LF serial clients, without a duplicate request.
         if previous_cr && byte == b'\n' {
             previous_cr = false;
@@ -196,7 +271,56 @@ fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>, hw: &
                     let command = core::str::from_utf8(&line[..len]).unwrap();
                     let mut words = command.split_ascii_whitespace();
                     match (words.next(), words.next()) {
-                        (Some("generate"), _) => generate(&mut uart, llm, command),
+                        (Some("models"), None) => list_models(&mut uart,catalog,selected),
+                        (Some("use"), Some(name)) if words.next().is_none() => {
+                            if let Some(index) = catalog.find(name) {
+                                let e = catalog.get(index).unwrap();
+                                if e.state != State::Ready {
+                                    let _ = writeln!(uart,"ERR model-unavailable state={}",e.state.label());
+                                } else if poll_safety(&mut uart,&mut guard,thermal) {
+                                    activate(e,&mut active,&mut active_len,&mut llm);
+                                    selected = Some(index);
+                                    let _ = writeln!(uart,"OK model-selected id={} name={} format={}",index,e.name(),e.kind.label());
+                                }
+                            } else { let _ = writeln!(uart,"ERR model-not-found"); }
+                        }
+                        (Some("safety"), None) => {
+                            let _ = writeln!(uart,"OK safety={} fault={:?} thermal={}",
+                                if guard.allowed() {"ready"} else {"locked"},guard.fault(),
+                                if thermal {"intel-dts-read-only"} else {"unavailable"});
+                        }
+                        (Some("safety"), Some("stop")) if words.next().is_none() => {
+                            guard.latch(Fault::OperatorStop);
+                            let _ = writeln!(uart,"OK safety=locked reboot-required");
+                        }
+                        (Some("generate"), _) => {
+                            if poll_safety(&mut uart,&mut guard,thermal) {
+                                generate(&mut uart,llm.as_ref(),command,&mut guard,thermal);
+                            }
+                        }
+                        (Some("infer"), _) if !poll_safety(&mut uart,&mut guard,thermal) => {}
+                        (Some("infer"), _) if llm.is_some() => { let _ = writeln!(uart,"ERR active-model-use-generate"); }
+                        (Some("model"), None) if llm.is_some() => {
+                            let name = selected.and_then(|i| catalog.get(i)).map(|e| e.name()).unwrap_or("unknown");
+                            let _ = writeln!(uart,"OK format=BRQ1 name={} context={}",name,qwen::CONTEXT);
+                        }
+                        (Some("reset"), None) => {
+                            if poll_safety(&mut uart,&mut guard,thermal) {
+                                llm = None; selected = None;
+                                handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
+                            }
+                        }
+                        (Some("load"), _) => {
+                            if poll_safety(&mut uart,&mut guard,thermal) {
+                                // A malformed upload leaves the existing selection intact.
+                                if let Ok(Command::Load(hex)) = parse(command) {
+                                    if decode_hex(hex,&mut candidate).ok().is_some_and(|n| Model::parse(&candidate[..n]).is_ok()) {
+                                        llm = None; selected = None;
+                                    }
+                                }
+                                handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
+                            }
+                        }
                         (Some("hardware"), None) => firmware_hw::devices(&mut uart,hw,false),
                         (Some("gpu"), None) => firmware_hw::devices(&mut uart,hw,true),
                         (Some("display"), None) => firmware_hw::display(&mut uart,hw),
@@ -228,6 +352,24 @@ fn server(mut uart: Serial, memory: MemorySummary, llm: Option<&Qwen<'_>>, hw: &
     }
 }
 
+fn list_models(uart: &mut Serial,catalog: &Catalog,selected: Option<usize>) {
+    let _ = writeln!(uart,"OK models count={} truncated={} active={:?}",catalog.len,catalog.truncated,selected);
+    for (id,e) in catalog.entries[..catalog.len].iter().enumerate() {
+        let e = e.as_ref().unwrap();
+        let _ = writeln!(uart,"OK model-entry id={} name={} format={} state={} bytes={}",id,e.name(),e.kind.label(),e.state.label(),e.bytes);
+    }
+}
+fn activate(e: &Entry,active: &mut [u8;MAX_MODEL_BYTES],len: &mut usize,llm: &mut Option<Qwen<'static>>) {
+    let data = e.data.unwrap();
+    match e.kind {
+        Kind::Dense => {
+            *llm = None; active[..data.len()].copy_from_slice(data); *len = data.len();
+        }
+        Kind::Transformer => { *llm = Qwen::parse(data).ok(); }
+        Kind::Unsupported => {}
+    }
+}
+
 fn handle(
     uart: &mut Serial,
     memory: MemorySummary,
@@ -238,7 +380,7 @@ fn handle(
 ) {
     match parse(line) {
         Ok(Command::Help) => {
-            let _ = writeln!(uart, "OK commands=help,info,model,infer <i8...>,load <BRM1 hex>,reset,generate <count> <token ids...>,hardware,gpu,display,cpu,backend [cpu|gpu]");
+            let _ = writeln!(uart, "OK commands=help,info,model,infer <i8...>,load <BRM1 hex>,reset,generate <count> <token ids...>,models,use <id|name>,safety [stop],hardware,gpu,display,cpu,backend [cpu|gpu]");
         }
         Ok(Command::Info) => info(uart, memory),
         Ok(Command::Model) => {
@@ -284,7 +426,7 @@ fn handle(
     }
 }
 
-fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str) {
+fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str,guard: &mut Guard,thermal: bool) {
     let Some(model) = model else { let _ = writeln!(uart, "ERR llm-not-loaded"); return; };
     let mut args = command.split_ascii_whitespace().skip(1);
     let Some(count) = args.next().and_then(|a| a.parse::<usize>().ok()) else {
@@ -308,10 +450,10 @@ fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str) {
     let scratch = unsafe { &mut *ptr::addr_of_mut!(LLM_SCRATCH) };
     let mut next = 0;
     for (pos, &token) in input[..len].iter().enumerate() {
-        match model.forward(token, pos, scratch, pos + 1 == len) {
+        match model.forward_guarded(token, pos, scratch, pos + 1 == len,|| poll_safety(uart,guard,thermal)) {
             Ok(Some(t)) => next = t,
             Ok(None) => {}
-            Err(error) => { let _ = writeln!(uart, "ERR generation {:?}", error); return; }
+            Err(error) => { guard.latch(Fault::Computation); let _ = writeln!(uart, "ERR generation {:?}; safety-locked", error); return; }
         }
         let _ = writeln!(uart, "OK prefill {}/{}",pos+1,len);
     }
@@ -321,9 +463,9 @@ fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str) {
         let _ = writeln!(uart, "OK token={}", next);
         generated += 1;
         if i + 1 == count { break; }
-        match model.forward(next, len + i, scratch, true) {
+        match model.forward_guarded(next, len + i, scratch, true,|| poll_safety(uart,guard,thermal)) {
             Ok(Some(t)) => next = t,
-            _ => { let _ = writeln!(uart, "ERR generation-forward"); return; }
+            _ => { guard.latch(Fault::Computation); let _ = writeln!(uart, "ERR generation-forward safety-locked"); return; }
         }
     }
     let _ = writeln!(uart, "OK generation-done count={}", generated);

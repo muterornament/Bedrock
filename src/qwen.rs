@@ -21,7 +21,7 @@ pub const MODEL_BYTES: usize = 8 + VOCAB*(DIM+4) + LAYERS*LAYER_BYTES
 const END_OF_TEXT: u32 = 151643;
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Error { Header, Length, Alignment, Token, Context, NonFinite }
+pub enum Error { Header, Length, Alignment, Token, Context, NonFinite, Interrupted }
 
 #[derive(Clone, Copy)]
 struct Matrix<'a> {
@@ -188,12 +188,19 @@ impl<'a> Qwen<'a> {
     /// Evaluate one token and update the KV cache for its position. The caller
     /// supplies sequential positions starting at zero for each request.
     pub fn forward(&self, token: u32, pos: usize, s: &mut Scratch, logits: bool) -> Result<Option<u32>, Error> {
+        self.forward_guarded(token,pos,s,logits,|| true)
+    }
+
+    /// Run a token with cooperative interlocks at each layer and before logits.
+    pub fn forward_guarded(&self, token: u32, pos: usize, s: &mut Scratch, logits: bool,mut allowed: impl FnMut() -> bool) -> Result<Option<u32>, Error> {
+        if !allowed() { return Err(Error::Interrupted); }
         if token as usize >= VOCAB { return Err(Error::Token); }
         if pos >= CONTEXT { return Err(Error::Context); }
         self.embed.embedding(token as usize, &mut s.x);
         let cos = &self.cos[pos * HEAD / 2..(pos + 1) * HEAD / 2];
         let sin = &self.sin[pos * HEAD / 2..(pos + 1) * HEAD / 2];
         for (l, layer) in self.layers.iter().enumerate() {
+            if !allowed() { return Err(Error::Interrupted); }
             norm(&s.x, layer.norm, &mut s.n);
             layer.q.mul(&s.n, &mut s.q, &mut s.quant);
             layer.k.mul(&s.n, &mut s.k, &mut s.quant);
@@ -239,11 +246,14 @@ impl<'a> Qwen<'a> {
             layer.down.mul(&s.gate, &mut s.n, &mut s.quant);
             add(&mut s.x, &s.n);
         }
+        if !allowed() { return Err(Error::Interrupted); }
         if s.x.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
         if !logits { return Ok(None); }
         norm(&s.x, self.final_norm, &mut s.n);
         // Qwen2.5-0.5B ties the token embedding and language model head.
-        self.embed.argmax(&s.n, &mut s.quant).map(Some)
+        let result = self.embed.argmax(&s.n, &mut s.quant).map(Some);
+        if !allowed() { return Err(Error::Interrupted); }
+        result
     }
 }
 

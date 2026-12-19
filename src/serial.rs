@@ -21,6 +21,9 @@ impl Serial {
         Self
     }
 
+    pub fn try_read(&mut self) -> Option<u8> {
+        if unsafe { inb(BASE + 5) } & 1 != 0 { Some(unsafe { inb(BASE) }) } else { None }
+    }
     pub fn read(&mut self) -> u8 {
         loop {
             // Polling is intentional until the kernel owns an IDT.

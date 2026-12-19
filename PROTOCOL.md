@@ -75,3 +75,16 @@ internet-accessible inference server.
 The companion HTTPS gateway described in [API.md](API.md) authenticates and
 encrypts API requests and exposes a separate opt-in task worker. BRP1 itself
 remains a trusted local serial link and must not be exposed to the internet.
+
+
+## Boot model catalog and interlock
+
+`models` lists discovered entries and the active ID. `use <id|filename>`
+selects a ready model; unsupported or rejected files remain inactive.
+`model` reports the active dense dimensions or transformer context.
+`infer` is for BRM1; `generate` is for BRQ1. `reset` restores the diagnostic
+dense model, without unlocking safety. `safety` reports interlock/thermal
+status; `safety stop` latches an operator stop until reboot. A safety lock
+rejects further computation and model changes. On a supported physical Intel
+CPU a thermal alert halts the boot CPU rather than accepting more work.
+See [MODELS.md](MODELS.md) for bounds and physical safety limitations.
