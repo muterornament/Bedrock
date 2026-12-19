@@ -20,7 +20,7 @@ permissions:
   actions: read
 concurrency:
   group: bedrock-iso-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   iso:
@@ -135,6 +135,15 @@ jobs:
           xorriso -indev "$iso" -report_el_torito plain 2>&1 | tee support/el-torito.txt
           sha256sum QWEN.BRQ support/BOOTX64.EFI > support/payload-sha256.txt
 
+      - name: Preserve structurally verified ISO for hardware testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-iso-candidate
+          path: |
+            dist/*.iso
+            support/el-torito.txt
+          compression-level: 1
+          if-no-files-found: error
       - name: Boot the ISO as an optical disc and execute real Qwen inference
         shell: bash
         run: |
@@ -156,10 +165,10 @@ jobs:
           def test(accel):
               private_vars=root/"private-vars.fd"
               shutil.copyfile(vars, private_vars)
-              argv=["qemu-system-x86_64","-machine","q35","-m","2048","-accel",accel,"-cpu","host" if accel=="kvm" else "max",
+              argv=["qemu-system-x86_64","-machine","pc","-m","2048","-accel",accel,"-cpu","host" if accel=="kvm" else "max",
                     "-drive",f"if=pflash,format=raw,readonly=on,file={code}",
                     "-drive",f"if=pflash,format=raw,file={private_vars}",
-                    "-drive",f"media=cdrom,format=raw,readonly=on,file={iso}","-boot","order=d,strict=on",
+                    "-drive",f"if=none,id=optical,media=cdrom,format=raw,readonly=on,file={iso}","-device","ide-cd,drive=optical,bus=ide.1,bootindex=1","-boot","order=d",
                     "-display","none","-serial","stdio","-monitor","none","-net","none","-no-reboot"]
               # The guest has ONLY an optical disk, no USB/HDD and no model
               # fw_cfg injection. Inference must use the EFI filesystem.
@@ -171,7 +180,7 @@ jobs:
                       while marker not in buf:
                           remain=deadline-time.monotonic()
                           if remain<=0 or not sel.select(remain):
-                              raise TimeoutError("guest prompt not received")
+                              raise TimeoutError(f"guest prompt not received: {buf[-2000:]!r}")
                           chunk=os.read(proc.stdout.fileno(),4096)
                           if not chunk:
                               raise RuntimeError("QEMU exited early")
@@ -180,7 +189,7 @@ jobs:
                       out=bytes(buf[:n]);del buf[:n]
                       return out
                   try:
-                      boot=read(240 if accel=="kvm" else 480)
+                      boot=read(90 if accel=="kvm" else 240)
                       assert b"source=uefi-filesystem" in boot, "model source is not ISO filesystem"
                       assert b"OK boot-services-exited" in boot
                       assert b"OK qwen-boot-self-test=passed" in boot
