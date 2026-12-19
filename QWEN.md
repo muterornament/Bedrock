@@ -49,6 +49,15 @@ tokenizer, generated int8 weights (about 0.5 GB) and build outputs. QEMU uses
 1.5 GiB of guest RAM by default when a model is attached. KVM can be used where
 supported by setting `BEDROCK_ACCEL=kvm`; TCG can be slow.
 
+The default push workflow boots only once and performs a suite of independent
+greeting, arithmetic and geography prompts, repeats the greeting to check KV
+cache isolation, and rejects an out-of-vocabulary request. Each observed answer
+and its token IDs is saved before starting the next case. To run that locally:
+
+```bash
+.venv/bin/python tests/qwen_boot.py --suite
+```
+
 The test logs the boot handoff, model-ready marker, prefill progress, generated
 token IDs and decoded text. It writes `target/qwen-reply.json`, uploaded as
 the `bedrock-qwen-reply` artifact by GitHub Actions. A successful test requires

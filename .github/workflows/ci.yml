@@ -57,11 +57,11 @@ jobs:
             sudo chmod a+rw /dev/kvm
             export BEDROCK_ACCEL=kvm
           fi
-          args=()
-          if [ "$TEST_PROMPT" = 'Reply with only the word Hello.' ]; then
-            args+=(--expect Hello)
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            .venv/bin/python tests/qwen_boot.py --prompt "$TEST_PROMPT"
+          else
+            .venv/bin/python tests/qwen_boot.py --suite
           fi
-          .venv/bin/python tests/qwen_boot.py --prompt "$TEST_PROMPT" "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
