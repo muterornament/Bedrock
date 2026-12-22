@@ -276,6 +276,30 @@ reading it back afterwards is a direct check that the reset happened at all.
 
 Still outstanding: programming the rings and the transmit path.
 
+### Contiguous device memory
+
+A NIC does not read its descriptor rings through the CPU's page tables — it
+walks them by physical address. So the rings and their buffers have to be
+contiguous in physical memory, and the frame allocator cannot promise that: it
+hands out one 4 KiB frame at a time from a free list that fragments the moment
+anything is released.
+
+The device pool solves it by not fragmenting in the first place. A contiguous
+region is carved at boot, after the heap, and handed out front to back by a bump
+pointer. Everything taken from it lives as long as the kernel does, so there is
+nothing to free, no free list, and no coalescing — a bump pointer is the right
+allocator here rather than a compromise. Requests are refused, not truncated,
+when the pool cannot meet them, and a refusal does not consume the space it
+would have used.
+
+```text
+dma
+```
+
+The boot path takes two page-aligned blocks and checks they are distinct, which
+is the property a device depends on: a ring base off by sixteen bytes is a
+device reading a descriptor that straddles two of them.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -308,6 +332,8 @@ uncached, and an opt-in emulated adapter in the QEMU launcher.
 controller without writing to it.
 - Descriptor rings and the legacy 16-byte descriptor format as host-tested data
 structures, plus a guarded, bounded controller reset.
+- A contiguous device pool carved at boot and handed out by a bump pointer, so
+descriptor rings are guaranteed physically contiguous.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -413,7 +439,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings and a bounded controller reset are delivered; ring programming, the transmit path, storage and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset and a contiguous device pool are delivered; ring programming, the transmit path, storage and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

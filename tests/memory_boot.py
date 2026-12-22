@@ -24,6 +24,11 @@ PROMPT = b"bedrock> "
 FRAMES = re.compile(r"frames total=(\d+) used=(\d+) free=(\d+) total_bytes=(\d+) free_bytes=(\d+)")
 HEAP = re.compile(r"heap ready=(\w+) bytes=(\d+) allocated=(\d+) available=(\d+) peak=(\d+) blocks=(\d+)")
 ALLOCATED = re.compile(r"allocated=(\d+)->(\d+)->(\d+)")
+DMA = re.compile(
+    r"dma ready=(\w+) base=(0x[0-9a-f]+) bytes=(\d+) used=(\d+) available=(\d+) "
+    r"peak=(\d+) allocations=(\d+) failures=(\d+)"
+)
+DMA_SELF = re.compile(r"dma-self-test first=(0x[0-9a-f]+) second=(0x[0-9a-f]+)")
 
 
 def main():
@@ -69,10 +74,12 @@ def main():
                 "OK heap-ready base=0x",
                 "OK frames-self-test frames=4",
                 "OK heap-self-test blocks=1",
+                "OK dma-ready base=0x",
+                "OK dma-self-test first=0x",
             ]:
                 if marker not in boot:
                     raise AssertionError(f"boot: missing {marker!r} in {boot!r}")
-            if "ERR frames-self-test" in boot or "ERR heap-self-test" in boot:
+            if "ERR frames-self-test" in boot or "ERR heap-self-test" in boot or "ERR dma" in boot:
                 raise AssertionError(f"boot: allocator self-test failed: {boot!r}")
             results["boot"] = "ok"
 
@@ -140,6 +147,42 @@ def main():
             request("alloc x", ["ERR request size"])
             request("heap", ["OK heap ready=true"])
             results["refused"] = "ok"
+
+            # The device pool is the only memory a device will read by physical
+            # address, so its blocks must be aligned and distinct.
+            self_test = DMA_SELF.search(boot)
+            if self_test is None:
+                raise AssertionError(f"boot: no device-pool self-test in {boot!r}")
+            first, second = (int(value, 16) for value in self_test.groups())
+            if first % 4096 != 0 or second % 4096 != 0:
+                raise AssertionError(f"boot: unaligned device block: {self_test.group(0)!r}")
+            if first + 4096 > second:
+                raise AssertionError(f"boot: device blocks overlap: {self_test.group(0)!r}")
+
+            match = DMA.search(request("dma", ["OK dma"]))
+            if match is None:
+                raise AssertionError("dma: unparsable report")
+            ready, base, size, used, available, peak, allocations, failures = match.groups()
+            if ready != "true":
+                raise AssertionError(f"dma: pool not ready: {match.group(0)!r}")
+            if int(size) < 16 * 1024:
+                raise AssertionError(f"dma: pool only {size} bytes")
+            if int(base, 16) % 4096 != 0:
+                raise AssertionError(f"dma: pool base is not page aligned: {base}")
+            if int(used) < 8192:
+                raise AssertionError(f"dma: self-test left no trace: used={used}")
+            if int(available) == 0:
+                raise AssertionError(f"dma: pool is exhausted at boot: {match.group(0)!r}")
+            if int(used) + int(available) != int(size):
+                raise AssertionError(f"dma: accounting does not add up: {match.group(0)!r}")
+            if int(allocations) < 2:
+                raise AssertionError(f"dma: fewer allocations than the self-test made")
+            results["dma"] = {
+                "base": base,
+                "bytes": int(size),
+                "used": int(used),
+                "available": int(available),
+            }
 
             target = ROOT / "target"
             target.mkdir(exist_ok=True)

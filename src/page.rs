@@ -19,6 +19,10 @@ pub const FRAME_FLOOR: u64 = 1024 * 1024;
 pub const HEAP_MIN_BYTES: u64 = 64 * 1024;
 /// Largest heap this milestone carves: 1 MiB.
 pub const HEAP_MAX_BYTES: u64 = 1024 * 1024;
+/// Smallest device pool worth carving: 16 KiB.
+pub const DMA_MIN_BYTES: u64 = 16 * 1024;
+/// Largest device pool this milestone carves: 256 KiB.
+pub const DMA_MAX_BYTES: u64 = 256 * 1024;
 
 const fn align_down(value: u64, align: u64) -> u64 {
     value & !(align - 1)
@@ -79,6 +83,24 @@ pub fn clamp_region(region: Region, floor: u64) -> Region {
 /// that was carved is returned so the caller can add its remainder in place of
 /// the original.
 pub fn carve_heap(regions: &[Region]) -> Option<(usize, Region, Region)> {
+    carve_bounded(regions, HEAP_MIN_BYTES, HEAP_MAX_BYTES)
+}
+
+/// Split a contiguous device pool out of the largest region left.
+///
+/// A device walks its descriptor rings by physical address, so those rings have
+/// to be contiguous. The frame allocator hands out one frame at a time and
+/// fragments as soon as anything is released, so the pool is carved whole at
+/// boot and never returned.
+pub fn carve_dma(regions: &[Region]) -> Option<(usize, Region, Region)> {
+    carve_bounded(regions, DMA_MIN_BYTES, DMA_MAX_BYTES)
+}
+
+/// Take a quarter of the largest region, bounded by `minimum` and `maximum`.
+///
+/// A quarter leaves the frame allocator the rest of the machine, and the bounds
+/// keep a very large region from turning into a very large pool.
+fn carve_bounded(regions: &[Region], minimum: u64, maximum: u64) -> Option<(usize, Region, Region)> {
     let (index, largest) = regions
         .iter()
         .enumerate()
@@ -88,13 +110,13 @@ pub fn carve_heap(regions: &[Region]) -> Option<(usize, Region, Region)> {
     let start = align_up(largest.start, FRAME_BYTES);
     let end = align_down(largest.end(), FRAME_BYTES);
     let available = end.saturating_sub(start);
-    if available < HEAP_MIN_BYTES {
+    if available < minimum {
         return None;
     }
-    let wanted = align_down((available / 4).clamp(HEAP_MIN_BYTES, HEAP_MAX_BYTES), FRAME_BYTES);
-    let heap = Region::new(start, wanted);
+    let wanted = align_down((available / 4).clamp(minimum, maximum), FRAME_BYTES);
+    let pool = Region::new(start, wanted);
     let remainder = Region::new(start + wanted, end - (start + wanted));
-    Some((index, heap, remainder))
+    Some((index, pool, remainder))
 }
 
 /// Free list of 4 KiB frames, linked through the frames themselves.
@@ -425,6 +447,41 @@ mod tests {
         let (index, heap, _) = carve_heap(&regions).expect("carvable");
         assert_eq!(index, 1, "the largest region, not the first");
         assert_eq!(heap.start, 0x40_0000);
+    }
+
+    #[test]
+    fn carve_dma_takes_a_bounded_contiguous_pool() {
+        let _lock = crate::test_lock::acquire();
+        let regions = [Region::new(0x10_0000, 16 * 1024 * 1024)];
+        let (index, pool, rest) = carve_dma(&regions).expect("carvable");
+        assert_eq!(index, 0);
+        // A quarter of 16 MiB is 4 MiB, capped at the maximum.
+        assert_eq!(pool.bytes, DMA_MAX_BYTES);
+        assert_eq!(pool.start % FRAME_BYTES, 0);
+        assert_eq!(pool.bytes % FRAME_BYTES, 0);
+        assert_eq!(rest.start, pool.end());
+        assert_eq!(pool.bytes + rest.bytes, regions[0].bytes);
+        // Nothing smaller than the minimum is ever carved.
+        assert!(carve_dma(&[Region::new(0x10_0000, DMA_MIN_BYTES - 1)]).is_none());
+        assert!(carve_dma(&[]).is_none());
+        assert_eq!(DMA_MIN_BYTES, 16 * 1024);
+        assert!(DMA_MAX_BYTES > DMA_MIN_BYTES);
+    }
+
+    #[test]
+    fn two_pools_can_be_carved_from_the_same_region_in_turn() {
+        let _lock = crate::test_lock::acquire();
+        let mut regions = [Region::new(0x10_0000, 16 * 1024 * 1024)];
+        let (index, heap, rest) = carve_heap(&regions).expect("heap");
+        regions[index] = rest;
+        let (dma_index, pool, rest) = carve_dma(&regions).expect("pool");
+        // The second carve lands inside the remainder of the first, never
+        // overlapping it, and the pieces still add up.
+        assert_eq!(dma_index, index);
+        assert!(pool.start >= heap.end());
+        assert_eq!(pool.start, heap.end());
+        assert_eq!(heap.bytes + pool.bytes + rest.bytes, 16 * 1024 * 1024);
+        assert!(!pool.is_empty());
     }
 
     #[test]

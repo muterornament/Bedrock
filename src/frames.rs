@@ -10,19 +10,18 @@ static mut FRAMES: FrameAllocator = FrameAllocator::empty();
 
 /// Build the free list from the conventional regions.
 ///
-/// `carved` names the region that became the heap, and `remainder` is what is
-/// left of it, so the heap is not also handed out as frames.
+/// The caller has already removed whatever it carved for the heap and the
+/// device pool, so every region here is the frame allocator's.
 ///
 /// # Safety
 /// Must run once, after the boot-services handoff, before any other code takes
 /// a frame.
-pub unsafe fn init(regions: &[Region], carved: Option<usize>, remainder: Region) -> u64 {
+pub unsafe fn init(regions: &[Region]) -> u64 {
     let allocator = &mut *ptr::addr_of_mut!(FRAMES);
     let mut added = 0;
-    for (index, region) in regions.iter().enumerate() {
-        let effective = if Some(index) == carved { remainder } else { *region };
-        if !effective.is_empty() {
-            added += allocator.add_region(effective);
+    for region in regions {
+        if !region.is_empty() {
+            added += allocator.add_region(*region);
         }
     }
     added

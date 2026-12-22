@@ -20,6 +20,7 @@ mod uefi;
 use bedrock::{
     acpi,
     catalog::{self, Catalog, Entry, Kind, State},
+    dma,
     e1000,
     safety::{Guard, Fault},
     memory::MemorySummary,
@@ -117,15 +118,20 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
             }
         }
     }).unwrap_or(0);
-    let mut carved = None;
-    let mut remainder = page::Region::empty();
+    // Carve the two contiguous pools first, each taking a bite out of the
+    // largest region left, then hand everything else to the frame allocator.
+    let mut final_regions = regions;
     let mut heap_region = page::Region::empty();
-    if let Some((index,heap,rest)) = page::carve_heap(&regions[..region_count]) {
-        carved = Some(index);
-        remainder = rest;
+    let mut dma_region = page::Region::empty();
+    if let Some((index,heap,rest)) = page::carve_heap(&final_regions[..region_count]) {
         heap_region = heap;
+        final_regions[index] = rest;
     }
-    let added = unsafe { frames::init(&regions[..region_count],carved,remainder) };
+    if let Some((index,pool,rest)) = page::carve_dma(&final_regions[..region_count]) {
+        dma_region = pool;
+        final_regions[index] = rest;
+    }
+    let added = unsafe { frames::init(&final_regions[..region_count]) };
     let _ = writeln!(uart,"OK frames-ready regions={} visited={} frames={} bytes={}",
         region_count,visited,added,added * page::FRAME_BYTES);
     if heap_region.is_empty() {
@@ -134,6 +140,17 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         let _ = writeln!(uart,"OK heap-ready base={:#x} bytes={}",heap_region.start,heap_region.bytes);
     } else {
         let _ = writeln!(uart,"ERR heap-init-rejected bytes={}",heap_region.bytes);
+    }
+    if dma_region.is_empty() {
+        let _ = writeln!(uart,"ERR dma-unavailable reason=no-conventional-region");
+    } else if unsafe { DMA_POOL.init(dma_region.start,dma_region.bytes) } {
+        let _ = writeln!(uart,"OK dma-ready base={:#x} bytes={}",dma_region.start,dma_region.bytes);
+    } else {
+        let _ = writeln!(uart,"ERR dma-init-rejected bytes={}",dma_region.bytes);
+    }
+    match unsafe { dma_self_test() } {
+        Ok(report) => { let _ = writeln!(uart,"OK dma-self-test first={:#x} second={:#x} aligned=true",report.0,report.1); }
+        Err(reason) => { let _ = writeln!(uart,"ERR dma-self-test reason={}",reason); }
     }
     match unsafe { frames::self_test(4) } {
         Ok(count) => { let _ = writeln!(uart,"OK frames-self-test frames={}",count); }
@@ -460,6 +477,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                         (Some("frames"), None) => frames_report(&mut uart),
                         (Some("frames"), Some(count)) => frames_test(&mut uart,count),
                         (Some("heap"), None) => heap_report(&mut uart),
+                        (Some("dma"), None) => dma_report(&mut uart),
                         (Some("alloc"), Some(size)) if words.next().is_none() => alloc_probe(&mut uart,size),
                         (Some("ticks"), None) => {
                             let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
@@ -640,6 +658,34 @@ fn frames_test(uart: &mut Serial,count: &str) {
         Ok(verified) => { let _ = writeln!(uart,"OK frames-test verified={} released={}",verified,verified); }
         Err(reason) => { let _ = writeln!(uart,"ERR frames-test reason={}",reason); }
     }
+}
+
+/// Take two aligned chunks from the device pool and check them.
+///
+/// The pool is the one place a device will read from by physical address, so
+/// the property worth proving is that what it hands out is aligned and
+/// distinct — a ring whose base is off by sixteen bytes is a device that reads
+/// a descriptor straddling two of them.
+unsafe fn dma_self_test() -> Result<(u64, u64), &'static str> {
+    let pool = &mut *ptr::addr_of_mut!(DMA_POOL);
+    if !pool.is_ready() {
+        return Err("no-pool");
+    }
+    let first = pool.allocate(4096,4096).ok_or("first-refused")?;
+    let second = pool.allocate(4096,4096).ok_or("second-refused")?;
+    if first % 4096 != 0 || second % 4096 != 0 {
+        return Err("misaligned");
+    }
+    if first == second || first + 4096 > second {
+        return Err("overlap");
+    }
+    Ok((first, second))
+}
+
+fn dma_report(uart: &mut Serial) {
+    let pool = unsafe { &*ptr::addr_of!(DMA_POOL) };
+    let _ = writeln!(uart,"OK dma ready={} base={:#x} bytes={} used={} available={} peak={} allocations={} failures={}",
+        pool.is_ready(),pool.base(),pool.size(),pool.used(),pool.available(),pool.peak(),pool.allocations(),pool.failures());
 }
 
 fn heap_report(uart: &mut Serial) {
@@ -912,6 +958,9 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
 const RESET_POLL_LIMIT: usize = 10_000;
 /// Set once the controller has been reset, so a second scan does not repeat it.
 static mut NIC_RESET_DONE: bool = false;
+/// Contiguous memory for descriptor rings, which a device walks by physical
+/// address and which the frame allocator cannot promise to keep in one piece.
+static mut DMA_POOL: dma::Pool = dma::Pool::empty();
 
 /// Write one 32-bit device register in a mapped window.
 ///
