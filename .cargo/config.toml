@@ -1,2 +1,9 @@
 [build]
 target = "x86_64-unknown-uefi"
+
+# Bedrock takes interrupts in the middle of the inference kernels. On the SysV
+# ABI a leaf function may keep live data in the 128-byte red zone below RSP,
+# which is exactly where the CPU writes an interrupt frame, so the firmware
+# target must not use one. Host tests keep the default.
+[target.x86_64-unknown-uefi]
+rustflags = ["-C", "no-redzone"]

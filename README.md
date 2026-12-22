@@ -41,6 +41,36 @@ loopback-only mode, required mTLS for remote binding, model/task token scopes
 and rootless sandbox workers is documented in [API.md](API.md). It is not a
 native Bedrock network stack; guest inference is still bare-metal.
 
+## Interrupts and fault recovery
+
+After the boot-services handoff Bedrock installs its own descriptor tables: a
+flat ring-0 GDT, a 64-bit TSS whose IST1 entry points at a dedicated 16 KiB
+double-fault stack, and a 256-entry IDT whose first 33 gates cover the 32 CPU
+exceptions and the timer. The 8259A pair is remapped to `0x20`/`0x28` and only
+timer line IRQ0 is unmasked; the 8254 runs channel 0 at 100 Hz and its handler
+advances the kernel tick counter. The stubs save XMM0-XMM15 and the firmware
+target is built without a red zone, because the timer fires in the middle of
+the inference kernels.
+
+Faults a malformed request can cause (`#DE`, `#BP`, `#OF`, `#BR`, `#UD`) are
+reported on serial and then resumed: the request that faulted is abandoned and
+the service keeps answering. Every other fault, including `#DF`, `#GP` and
+`#PF`, prints a register dump and halts, because continuing would run on state
+the kernel can no longer trust.
+
+```text
+ticks
+irq
+fault divide|breakpoint|overflow|opcode|protection
+```
+
+`tests/interrupts_boot.py` boots the image and checks that the timer advances
+while the kernel is idle, that each recoverable fault is reported and resumed,
+and that `#GP` stops the machine.
+
+Still outstanding for Stage 2: a page allocator, a kernel heap and a timer
+scheduler.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -54,13 +84,17 @@ native Bedrock network stack; guest inference is still bare-metal.
   Invalid model uploads leave the active model unchanged.
 - Standalone Python tools to export models and issue host-side requests.
 - Host unit tests and a QEMU end-to-end boot/inference test.
+- Kernel-owned GDT, TSS with a dedicated double-fault stack, IDT with 32
+exception gates, remapped 8259A, 100 Hz 8254 tick counter, and fail-closed
+fault recovery that resumes data-level faults and halts on the rest.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
 single-core and single-request-at-a-time, and there is no guest network stack,
-filesystem, heap allocator, interrupt controller, authentication, GPU runtime or
-guest LLM tokenizer (the experimental Qwen path tokenizes on the host). The kernel continues using the firmware-provided stack and page
-tables after the boot-services handoff. The supported development target is
+filesystem, heap allocator, paging, scheduler, authentication, GPU runtime or
+guest LLM tokenizer (the experimental Qwen path tokenizes on the host). The
+kernel continues using the firmware-provided stack and page tables after the
+boot-services handoff. The supported development target is
 QEMU with an emulated 16550 COM1 UART; real hardware is not yet validated.
 
 ## Build and run (Linux / WSL)
@@ -157,7 +191,7 @@ calculated outputs.
 | --- | --- |
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
-| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery |
+| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts and fault recovery are delivered; paging, page allocator, heap and a scheduler remain |
 | Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |

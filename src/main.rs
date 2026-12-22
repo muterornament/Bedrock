@@ -5,7 +5,11 @@ mod serial;
 mod fwcfg;
 mod firmware_hw;
 mod firmware_model;
+mod gdt;
+mod idt;
+mod pic;
 mod status_screen;
+mod timer;
 mod uefi;
 
 use bedrock::{
@@ -13,6 +17,7 @@ use bedrock::{
     safety::{Guard, Fault},
     memory::MemorySummary,
     hardware::Inventory,
+    interrupts,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
     protocol::{decode_hex, parse, Command, MAX_LINE},
     qwen::{self, Qwen, Scratch},
@@ -54,6 +59,26 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         }
     };
     let _ = writeln!(uart, "OK boot-services-exited");
+    // The firmware's descriptor tables went away with Boot Services, and only a
+    // kernel-owned GDT can carry the double-fault stack the IDT refers to.
+    unsafe { gdt::init() };
+    let _ = writeln!(uart,"OK gdt-loaded code={:#x} data={:#x} tss={:#x} double-fault-stack={:#x}",
+        interrupts::KERNEL_CODE,interrupts::KERNEL_DATA,interrupts::TSS_SELECTOR,gdt::double_fault_stack_top());
+    unsafe { idt::init() };
+    let _ = writeln!(uart,"OK idt-loaded stubs={} exceptions=32 timer-vector={} double-fault-ist={}",
+        idt::handlers(),interrupts::TIMER_VECTOR,interrupts::DOUBLE_FAULT_IST);
+    unsafe { pic::remap(interrupts::IRQ_BASE,interrupts::IRQ_BASE + 8) };
+    let _ = writeln!(uart,"OK pic-remapped master={:#x} slave={:#x}",interrupts::IRQ_BASE,interrupts::IRQ_BASE + 8);
+    match unsafe { timer::program(timer::FREQUENCY) } {
+        Some(divisor) => {
+            unsafe { pic::unmask_only(0) };
+            let _ = writeln!(uart,"OK pit-programmed hz={} divisor={} irq0=unmasked master-mask={:#x}",
+                timer::FREQUENCY,divisor,unsafe { pic::mask(true) });
+        }
+        None => { let _ = writeln!(uart,"ERR pit-rate-unsupported hz={}",timer::FREQUENCY); }
+    }
+    unsafe { core::arch::asm!("sti", options(nostack)) };
+    let _ = writeln!(uart,"OK interrupts-enabled timer-vector={}",interrupts::TIMER_VECTOR);
     let mut guard = Guard::new();
     let thermal = thermal_supported();
     if !simd_supported() { guard.latch(Fault::CpuUnsupported); }
@@ -243,6 +268,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
     let mut len = 0;
     let mut overflow = false;
     let mut previous_cr = false;
+    let mut recovery = interrupts::RecoveryPoint::EMPTY;
 
     let _ = writeln!(uart, "OK inference-ready protocol=BRP1");
     info(&mut uart, memory);
@@ -274,6 +300,15 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                 } else if len != 0 {
                     // Only printable ASCII is stored by the input loop.
                     let command = core::str::from_utf8(&line[..len]).unwrap();
+                    // Arm recovery for exactly one request. A recoverable fault
+                    // returns here instead of halting the machine, and the
+                    // request that faulted is abandoned.
+                    if unsafe { idt::capture(&mut recovery) } != 0 {
+                        len = 0; overflow = false; previous_cr = false;
+                        let _ = writeln!(uart,"OK fault-recovered action=request-abandoned");
+                        let _ = write!(uart, "bedrock> ");
+                        continue;
+                    }
                     let mut words = command.split_ascii_whitespace();
                     match (words.next(), words.next()) {
                         (Some("models"), None) => list_models(&mut uart,catalog,selected),
@@ -326,6 +361,15 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                                 handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
                             }
                         }
+                        (Some("ticks"), None) => {
+                            let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
+                                timer::ticks(),timer::millis(),timer::FREQUENCY,timer::divisor());
+                        }
+                        (Some("irq"), None) => {
+                            let _ = writeln!(uart,"OK irq timer-vector={} master-mask={:#x} slave-mask={:#x} recovery-armed={}",
+                                interrupts::TIMER_VECTOR,unsafe { pic::mask(true) },unsafe { pic::mask(false) },idt::recovery_armed());
+                        }
+                        (Some("fault"), Some(kind)) if words.next().is_none() => trigger(kind,&mut uart),
                         (Some("hardware"), None) => firmware_hw::devices(&mut uart,hw,false),
                         (Some("gpu"), None) => firmware_hw::devices(&mut uart,hw,true),
                         (Some("display"), None) => firmware_hw::display(&mut uart,hw),
@@ -474,6 +518,27 @@ fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str,guard: &m
         }
     }
     let _ = writeln!(uart, "OK generation-done count={}", generated);
+}
+
+/// Raise a real CPU exception, so the IDT and the recovery path are exercised
+/// by the same instructions a bad request would hit.
+fn trigger(kind: &str, uart: &mut Serial) {
+    match kind {
+        "divide" | "de" => unsafe {
+            core::arch::asm!("xor edx, edx","xor eax, eax","xor ecx, ecx","div ecx",options(nostack))
+        },
+        "breakpoint" | "bp" => unsafe { core::arch::asm!("int3",options(nostack)) },
+        "overflow" | "of" => unsafe {
+            core::arch::asm!("mov eax, 0x7fffffff","add eax, 1","into",options(nostack))
+        },
+        "opcode" | "ud" => unsafe { core::arch::asm!("ud2",options(nostack)) },
+        "protection" | "gp" => unsafe {
+            // A reserved CR0 bit is rejected before the write commits, so the
+            // #GP this raises cannot leave the machine in a modified state.
+            core::arch::asm!("mov rax, 0x8000000000000000","mov cr0, rax",options(nostack))
+        },
+        _ => { let _ = writeln!(uart,"ERR request unknown-fault"); }
+    }
 }
 
 fn halt() -> ! {
