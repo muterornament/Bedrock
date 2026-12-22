@@ -157,8 +157,31 @@ publishes, that the MADT reports a local APIC at `0xfee00000` with at least one
 processor and one I/O APIC, and that a second run of the same walk on the
 kernel's own page tables and stack produces an identical report.
 
-Still outstanding for Stage 3: MMIO mapping with cache control, the NIC driver
-and the TCP/IP transport.
+Still outstanding for Stage 3: the NIC driver and the TCP/IP transport.
+
+### Device windows
+
+Device registers must not be cached. A cached read returns stale status and a
+cached write can be coalesced or dropped, so a NIC driven through cacheable
+pages appears to hang rather than fail. The identity map is writable and
+cacheable, which is right for RAM and wrong for a device, so the pages covering
+each device window are adjusted in place: the entry keeps its identity address
+and gains the write-through and cache-disable bits.
+
+Windows are widened out to the enclosing 2 MiB page, so the caller must only
+pass device memory and never RAM. Every window comes from the ACPI tables or
+from the firmware graphics protocol — the local and I/O APICs, the PCIe
+configuration window and the framebuffer — and CR3 is reloaded once afterwards
+to drop the stale translations.
+
+```text
+mmio
+```
+
+`tests/mmio_boot.py` boots the image and checks that the windows really are
+marked uncached in the live tables, that the local APIC window is among them,
+that the pass did not disturb the stack guard, and that the timer, inference
+and the heap still work afterwards.
 
 ## Current capabilities
 
@@ -182,6 +205,8 @@ first-fit kernel heap behind a `GlobalAlloc`.
 guard page under a 32 KiB kernel stack, and a verified one-way switch onto it.
 - ACPI discovery: RSDP through the UEFI configuration table, a validated
 XSDT/RSDT walk, and MADT and MCFG parsers.
+- Uncached mapping of device windows — APICs, the PCIe configuration window and
+the framebuffer — with the translations flushed afterwards.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -287,7 +312,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery is delivered; MMIO mapping, storage, the NIC and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery and uncached device mapping are delivered; storage, the NIC and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

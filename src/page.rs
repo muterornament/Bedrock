@@ -229,6 +229,7 @@ mod tests {
 
     #[test]
     fn alignment_helpers_round_the_way_the_allocator_assumes() {
+        let _lock = crate::test_lock::acquire();
         assert_eq!(align_down(0x1234, 4096), 0x1000);
         assert_eq!(align_up(0x1001, 4096), 0x2000);
         assert_eq!(align_up(0x1000, 4096), 0x1000);
@@ -238,6 +239,7 @@ mod tests {
 
     #[test]
     fn region_frame_counting_ignores_partial_frames() {
+        let _lock = crate::test_lock::acquire();
         assert_eq!(Region::new(0x1000, 0x3000).frames(), 3);
         // Half a frame at each end is not usable.
         assert_eq!(Region::new(0x1800, 0x3000).frames(), 2);
@@ -249,6 +251,7 @@ mod tests {
 
     #[test]
     fn clamp_region_raises_the_floor_without_growing() {
+        let _lock = crate::test_lock::acquire();
         let region = Region::new(0x0, 0x30_0000);
         let clamped = clamp_region(region, FRAME_FLOOR);
         assert_eq!(clamped.start, FRAME_FLOOR);
@@ -263,6 +266,7 @@ mod tests {
 
     #[test]
     fn every_frame_is_handed_out_once_and_zeroed() {
+        let _lock = crate::test_lock::acquire();
         let base = pool();
         let mut allocator = FrameAllocator::empty();
         // Dirty the pool so a frame that is not cleared would be visible.
@@ -299,6 +303,7 @@ mod tests {
 
     #[test]
     fn releasing_returns_frames_and_rejects_impostors() {
+        let _lock = crate::test_lock::acquire();
         let base = pool();
         let mut allocator = FrameAllocator::empty();
         unsafe { allocator.add_region(Region::new(base, 4 * FRAME_BYTES)) };
@@ -329,6 +334,7 @@ mod tests {
 
     #[test]
     fn regions_that_cannot_hold_a_frame_add_nothing() {
+        let _lock = crate::test_lock::acquire();
         let base = pool();
         let mut allocator = FrameAllocator::empty();
         assert_eq!(unsafe { allocator.add_region(Region::new(base, 0)) }, 0);
@@ -342,6 +348,7 @@ mod tests {
 
     #[test]
     fn separate_regions_share_one_list() {
+        let _lock = crate::test_lock::acquire();
         let first = addr_of_mut!(POOL.0) as u64;
         let second = addr_of_mut!(SPARE.0) as u64;
         let mut allocator = FrameAllocator::empty();
@@ -365,6 +372,7 @@ mod tests {
 
     #[test]
     fn frame_zero_is_never_handed_out() {
+        let _lock = crate::test_lock::acquire();
         // Region starting at 0: the first frame must be skipped, because a zero
         // link word means "end of list".
         let mut allocator = FrameAllocator::empty();
@@ -378,6 +386,7 @@ mod tests {
 
     #[test]
     fn single_frame_region_is_usable() {
+        let _lock = crate::test_lock::acquire();
         let base = addr_of_mut!(TINY.0) as u64;
         let mut allocator = FrameAllocator::empty();
         assert_eq!(unsafe { allocator.add_region(Region::new(base, FRAME_BYTES)) }, 1);
@@ -387,6 +396,7 @@ mod tests {
 
     #[test]
     fn carve_takes_a_bounded_contiguous_quarter() {
+        let _lock = crate::test_lock::acquire();
         // A 16 MiB region: a quarter is 4 MiB, capped to 1 MiB.
         let regions = [Region::new(0x10_0000, 16 * 1024 * 1024)];
         let (index, heap, rest) = carve_heap(&regions).expect("carvable");
@@ -402,6 +412,7 @@ mod tests {
 
     #[test]
     fn carve_ignores_small_regions_and_reports_failure() {
+        let _lock = crate::test_lock::acquire();
         // Nothing big enough to hold the minimum heap.
         assert!(carve_heap(&[Region::new(0x10_0000, HEAP_MIN_BYTES - 1)]).is_none());
         assert!(carve_heap(&[]).is_none());
@@ -418,6 +429,7 @@ mod tests {
 
     #[test]
     fn carve_aligns_a_region_that_starts_mid_frame() {
+        let _lock = crate::test_lock::acquire();
         let regions = [Region::new(0x10_0001, 2 * HEAP_MAX_BYTES)];
         let (_, heap, rest) = carve_heap(&regions).expect("carvable");
         assert_eq!(heap.start % FRAME_BYTES, 0);

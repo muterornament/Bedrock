@@ -26,6 +26,11 @@ pub const IDENTITY_BYTES: u64 = WINDOWS as u64 * GIB_BYTES;
 pub const PRESENT: u64 = 1 << 0;
 pub const WRITABLE: u64 = 1 << 1;
 pub const USER: u64 = 1 << 2;
+/// Page-level write-through. Set with `PCD` for device registers.
+pub const PWT: u64 = 1 << 3;
+/// Page-level cache disable. Device registers must not be cached: a cached read
+/// returns stale status and a cached write can be coalesced or lost.
+pub const PCD: u64 = 1 << 4;
 pub const HUGE: u64 = 1 << 7;
 pub const NO_EXECUTE: u64 = 1 << 63;
 /// The physical-address bits of an entry.
@@ -68,6 +73,17 @@ pub enum Mapping {
     Page { frame: u64, flags: u64 },
     /// A 2 MiB or 1 GiB page; `size` says which.
     Large { frame: u64, flags: u64, size: u64 },
+}
+
+/// Why a device window could not be marked uncached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapError {
+    /// The window has no length, so there is nothing to mark.
+    Empty,
+    /// The window starts or ends outside anything this tree maps.
+    Outside { address: u64 },
+    /// The entry covering the window is a page table, not a 2 MiB page.
+    NotHuge { address: u64 },
 }
 
 /// Why a set of tables was rejected before being loaded.
@@ -175,6 +191,72 @@ pub unsafe fn translate(pml4: u64, address: u64) -> Mapping {
     }
 }
 
+/// Mark every 2 MiB page covering `[base, base + bytes)` uncached.
+///
+/// Device registers live in windows that are already 2 MiB aligned on every
+/// machine this targets, so the mapping is adjusted in place rather than split:
+/// the entry keeps its identity address and gains `PCD | PWT`. Windows that are
+/// not aligned are widened out to the enclosing 2 MiB pages, which is why the
+/// caller must only pass device memory and never RAM.
+///
+/// Returns the number of pages changed. The caller must reload CR3 afterwards;
+/// nothing here flushes a single translation.
+///
+/// # Safety
+/// Every table reachable from `pml4` must be readable and writable, and the
+/// window must cover device memory rather than RAM.
+pub unsafe fn map_uncached(pml4: u64, base: u64, bytes: u64) -> Result<usize, MapError> {
+    if bytes == 0 {
+        return Err(MapError::Empty);
+    }
+    let end = base.checked_add(bytes).ok_or(MapError::Outside { address: base })?;
+    let start = base & !(HUGE_BYTES - 1);
+    let last = (end - 1) & !(HUGE_BYTES - 1);
+    let pages = (last - start) / HUGE_BYTES + 1;
+
+    for step in 0..pages {
+        let address = start + step * HUGE_BYTES;
+        let index = split(address);
+        let pml4_entry = read_entry(pml4, index.pml4);
+        if pml4_entry & PRESENT == 0 {
+            return Err(MapError::Outside { address });
+        }
+        let pdpt_entry = read_entry(pml4_entry & ADDRESS_MASK, index.pdpt);
+        if pdpt_entry & PRESENT == 0 {
+            return Err(MapError::Outside { address });
+        }
+        let directory = pdpt_entry & ADDRESS_MASK;
+        let directory_entry = read_entry(directory, index.directory);
+        if directory_entry & PRESENT == 0 {
+            return Err(MapError::Outside { address });
+        }
+        if directory_entry & HUGE == 0 {
+            return Err(MapError::NotHuge { address });
+        }
+        write_entry(directory, index.directory, directory_entry | PCD | PWT);
+    }
+    Ok(pages as usize)
+}
+
+/// Whether the page covering `address` is marked uncached.
+///
+/// # Safety
+/// Every table reachable from `pml4` must be readable.
+pub unsafe fn is_uncached(pml4: u64, address: u64) -> bool {
+    match translate(pml4, address) {
+        Mapping::Page { flags, .. } | Mapping::Large { flags, .. } => flags & PCD != 0,
+        Mapping::Missing => false,
+    }
+}
+
+/// Reload CR3, dropping every cached translation after entries were changed.
+///
+/// # Safety
+/// `pml4` must be a loaded, valid top-level table.
+pub unsafe fn reload(pml4: u64) {
+    core::arch::asm!("mov cr3, {}", in(reg) pml4, options(nostack));
+}
+
 /// Confirm the new tables before they are loaded: every address in `identity`
 /// must map to itself, and every address in `guard` must map to nothing.
 ///
@@ -246,6 +328,7 @@ mod tests {
 
     #[test]
     fn address_splitting_matches_the_sdm_bit_positions() {
+        let _lock = crate::test_lock::acquire();
         let zero_address = split(0);
         assert_eq!(zero_address.pml4, 0);
         assert_eq!(zero_address.offset, 0);
@@ -276,6 +359,7 @@ mod tests {
 
     #[test]
     fn entries_mask_the_address_and_the_flags() {
+        let _lock = crate::test_lock::acquire();
         let built = entry(0x0000_1234_5678_9abc, PRESENT | WRITABLE | HUGE);
         assert_eq!(built & ADDRESS_MASK, 0x0000_1234_5678_9000);
         assert_eq!(built & FLAGS_MASK, PRESENT | WRITABLE | HUGE);
@@ -289,6 +373,7 @@ mod tests {
 
     #[test]
     fn huge_window_maps_every_2mib_page_identity() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, _) = unsafe { build() };
         unsafe {
             let first = translate(pml4, 0x1234);
@@ -313,6 +398,7 @@ mod tests {
 
     #[test]
     fn addresses_outside_the_tree_are_missing() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, _, _) = unsafe { build() };
         unsafe {
             // PML4 index 1 is empty in this tree, so the whole 512 GiB is absent.
@@ -323,6 +409,7 @@ mod tests {
 
     #[test]
     fn splitting_a_huge_page_keeps_it_identity_mapped() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, table) = unsafe { build() };
         unsafe {
             split_huge(directory, 1, table);
@@ -346,6 +433,7 @@ mod tests {
 
     #[test]
     fn a_cleared_page_becomes_the_guard() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, table) = unsafe { build() };
         unsafe {
             split_huge(directory, 0, table);
@@ -361,6 +449,7 @@ mod tests {
 
     #[test]
     fn verify_accepts_an_identity_map_with_a_guard() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, table) = unsafe { build() };
         unsafe {
             split_huge(directory, 0, table);
@@ -372,6 +461,7 @@ mod tests {
 
     #[test]
     fn verify_rejects_a_guard_that_is_still_mapped() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, table) = unsafe { build() };
         unsafe {
             split_huge(directory, 0, table);
@@ -384,6 +474,7 @@ mod tests {
 
     #[test]
     fn verify_rejects_missing_and_misplaced_addresses() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, table) = unsafe { build() };
         unsafe {
             // Nothing maps above the single window.
@@ -403,6 +494,7 @@ mod tests {
 
     #[test]
     fn verify_checks_every_address_it_is_given() {
+        let _lock = crate::test_lock::acquire();
         let (pml4, _, directory, table) = unsafe { build() };
         unsafe {
             split_huge(directory, 0, table);
@@ -416,7 +508,69 @@ mod tests {
     }
 
     #[test]
+    fn uncached_marking_sets_both_cache_bits() {
+        let _lock = crate::test_lock::acquire();
+        let (pml4, _, _, _) = unsafe { build() };
+        unsafe {
+            // A 4 KiB window still widens to the enclosing 2 MiB page.
+            assert_eq!(map_uncached(pml4, 0x1000, 0x2000), Ok(1));
+            assert!(is_uncached(pml4, 0));
+            assert!(is_uncached(pml4, HUGE_BYTES - 1));
+            // The address is unchanged: this is still an identity mapping.
+            assert_eq!(
+                translate(pml4, 0x1000),
+                Mapping::Large {
+                    frame: 0,
+                    flags: PRESENT | WRITABLE | PWT | PCD,
+                    size: HUGE_BYTES
+                }
+            );
+            // Neighbouring pages were not touched.
+            assert!(!is_uncached(pml4, HUGE_BYTES));
+        }
+    }
+
+    #[test]
+    fn uncached_marking_spans_every_covered_page() {
+        let _lock = crate::test_lock::acquire();
+        let (pml4, _, _, _) = unsafe { build() };
+        unsafe {
+            // [1 MiB, 4 MiB) covers the first two 2 MiB pages and no more.
+            assert_eq!(map_uncached(pml4, 0x10_0000, 0x30_0000), Ok(2));
+            for page in 0..2u64 {
+                assert!(is_uncached(pml4, page * HUGE_BYTES), "page {page}");
+            }
+            assert!(!is_uncached(pml4, 2 * HUGE_BYTES));
+        }
+    }
+
+    #[test]
+    fn uncached_marking_refuses_what_it_cannot_change() {
+        let _lock = crate::test_lock::acquire();
+        let (pml4, _, directory, table) = unsafe { build() };
+        unsafe {
+            assert_eq!(map_uncached(pml4, 0x1000, 0), Err(MapError::Empty));
+            // Outside the single mapped window.
+            assert_eq!(
+                map_uncached(pml4, GIB_BYTES * 2, 0x1000),
+                Err(MapError::Outside { address: GIB_BYTES * 2 })
+            );
+            // Overflowing the end of the address space is refused, not wrapped.
+            assert!(map_uncached(pml4, 0x1000, u64::MAX).is_err());
+            // Once a region is split into 4 KiB pages it is no longer huge.
+            split_huge(directory, 0, table);
+            assert_eq!(
+                map_uncached(pml4, 0x1000, 0x1000),
+                Err(MapError::NotHuge { address: 0 })
+            );
+            // A refused window leaves the entry alone.
+            assert!(!is_uncached(pml4, 0x1000));
+        }
+    }
+
+    #[test]
     fn identity_window_covers_the_declared_range() {
+        let _lock = crate::test_lock::acquire();
         assert_eq!(IDENTITY_BYTES, 8 * GIB_BYTES);
         assert_eq!(WINDOWS, 8);
         // Every window index used by the builder is a valid PML4/PDPT index.

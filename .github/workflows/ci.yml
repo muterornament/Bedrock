@@ -76,6 +76,14 @@ jobs:
           name: bedrock-acpi-results
           path: target/acpi-results.json
           if-no-files-found: ignore
+      - name: Verify device windows are mapped uncached
+        run: python3 tests/mmio_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-mmio-results
+          path: target/mmio-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4

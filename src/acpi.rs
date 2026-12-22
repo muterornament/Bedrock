@@ -366,6 +366,7 @@ mod tests {
 
     #[test]
     fn checksum_detects_a_single_flipped_bit() {
+        let _lock = crate::test_lock::acquire();
         let mut bytes = [0u8; 16];
         bytes[3] = 7;
         bytes[9] = 0u8.wrapping_sub(7);
@@ -376,6 +377,7 @@ mod tests {
 
     #[test]
     fn header_validates_signature_length_and_checksum() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 64];
         let length = HEADER_BYTES + 8;
         header_into(&mut buffer, b"APIC", length);
@@ -404,6 +406,7 @@ mod tests {
 
     #[test]
     fn rsdp_revision_two_prefers_the_xsdt() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 36];
         buffer[..8].copy_from_slice(RSDP_SIGNATURE);
         buffer[15] = 2;
@@ -420,6 +423,7 @@ mod tests {
 
     #[test]
     fn rsdp_revision_one_uses_the_rsdt() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 20];
         buffer[..8].copy_from_slice(RSDP_SIGNATURE);
         buffer[15] = 0;
@@ -433,6 +437,7 @@ mod tests {
 
     #[test]
     fn rsdp_rejects_bad_signature_checksum_and_truncation() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 36];
         buffer[..8].copy_from_slice(RSDP_SIGNATURE);
         buffer[15] = 2;
@@ -455,6 +460,7 @@ mod tests {
 
     #[test]
     fn xsdt_addresses_are_read_in_order() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 64];
         let length = xsdt(&mut buffer);
         let mut addresses = [0u64; 8];
@@ -465,6 +471,7 @@ mod tests {
 
     #[test]
     fn rsdt_addresses_are_narrow_entries() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 64];
         let length = HEADER_BYTES + 8;
         header_into(&mut buffer, b"RSDT", length);
@@ -480,6 +487,7 @@ mod tests {
 
     #[test]
     fn table_addresses_truncates_into_a_small_buffer() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 64];
         let length = xsdt(&mut buffer);
         let mut addresses = [0u64; 1];
@@ -520,6 +528,7 @@ mod tests {
 
     #[test]
     fn madt_reports_controllers_and_processors() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 128];
         let length = madt_table(&mut buffer);
         let parsed = madt(&buffer[..length]).expect("valid madt");
@@ -534,6 +543,7 @@ mod tests {
 
     #[test]
     fn madt_rejects_a_zero_length_entry() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 128];
         let mut length = madt_table(&mut buffer);
         // Rewrite the first entry's length to zero, which would never advance.
@@ -546,6 +556,7 @@ mod tests {
 
     #[test]
     fn madt_rejects_an_entry_that_runs_past_the_table() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 128];
         let length = madt_table(&mut buffer);
         // Claim the first entry is longer than the whole table.
@@ -556,6 +567,7 @@ mod tests {
 
     #[test]
     fn madt_rejects_the_wrong_signature_and_short_tables() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 128];
         let length = madt_table(&mut buffer);
         let mut wrong = buffer;
@@ -567,6 +579,7 @@ mod tests {
 
     #[test]
     fn mcfg_reports_the_configuration_window() {
+        let _lock = crate::test_lock::acquire();
         let mut buffer = [0u8; 128];
         let length = MCFG_FIXED + 16;
         header_into(&mut buffer, b"MCFG", length);
@@ -596,6 +609,7 @@ mod tests {
 
     #[test]
     fn rsdp_at_reads_the_pointer_it_is_given() {
+        let _lock = crate::test_lock::acquire();
         unsafe {
             let buffer = &mut *core::ptr::addr_of_mut!(RSDP_BUFFER.0);
             buffer[..8].copy_from_slice(RSDP_SIGNATURE);
@@ -616,6 +630,7 @@ mod tests {
 
     #[test]
     fn a_table_at_address_zero_is_never_read() {
+        let _lock = crate::test_lock::acquire();
         // The null check has to come before the read, or a missing pointer
         // would fault instead of reporting nothing.
         assert!(unsafe { table_at(0) }.is_none());

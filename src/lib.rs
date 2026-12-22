@@ -15,3 +15,30 @@ pub mod paging;
 
 pub mod catalog;
 pub mod safety;
+
+/// Serialises tests that share a static memory pool or table, because the test
+/// harness runs them on parallel threads and those statics are not synchronised.
+#[cfg(test)]
+pub mod test_lock {
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    static LOCK: AtomicBool = AtomicBool::new(false);
+
+    pub struct Held;
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            LOCK.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub fn acquire() -> Held {
+        while LOCK
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Held
+    }
+}

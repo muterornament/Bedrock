@@ -148,7 +148,10 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Some(pml4) => { KERNEL_CR3 = pml4; true }
         None => false,
     };
-    report_acpi(&mut uart);
+    let devices = report_acpi(&mut uart);
+    if paging_ready {
+        map_devices(&mut uart,unsafe { KERNEL_CR3 },&devices,&hw);
+    }
     let mut guard = Guard::new();
     let thermal = thermal_supported();
     if !simd_supported() { guard.latch(Fault::CpuUnsupported); }
@@ -446,7 +449,8 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                                 handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
                             }
                         }
-                        (Some("acpi"), None) => report_acpi(&mut uart),
+                        (Some("acpi"), None) => { report_acpi(&mut uart); }
+                        (Some("mmio"), None) => mmio_report(&mut uart),
                         (Some("paging"), None) => paging_report(&mut uart),
                         (Some("frames"), None) => frames_report(&mut uart),
                         (Some("frames"), Some(count)) => frames_test(&mut uart,count),
@@ -669,28 +673,114 @@ fn alloc_probe(uart: &mut Serial,size: &str) {
         bytes,address,verified,before.allocated,during.allocated,after.allocated);
 }
 
+/// Device windows the ACPI tables describe, in physical addresses.
+#[derive(Clone, Copy, Default)]
+struct Devices {
+    local_apic: u64,
+    io_apic: u64,
+    mcfg_base: u64,
+    mcfg_bytes: u64,
+}
+
+/// One physical window whose pages were marked uncached.
+#[derive(Clone, Copy)]
+struct Window {
+    base: u64,
+    bytes: u64,
+}
+
+impl Window {
+    const fn empty() -> Self {
+        Window { base: 0, bytes: 0 }
+    }
+}
+
+/// Windows the kernel marked uncached, for the `mmio` command.
+const MAX_WINDOWS: usize = 8;
+static mut WINDOWS: [Window; MAX_WINDOWS] = [Window::empty(); MAX_WINDOWS];
+static mut WINDOW_COUNT: usize = 0;
+
+fn note_window(windows: &mut [Window], count: &mut usize, base: u64, bytes: u64) {
+    if base == 0 || bytes == 0 || *count >= windows.len() {
+        return;
+    }
+    windows[*count] = Window { base, bytes };
+    *count += 1;
+}
+
+/// Mark every device window uncached, then drop the stale translations.
+///
+/// Device registers must not be cached: a cached read returns stale status and
+/// a cached write can be coalesced or dropped entirely. The identity map is
+/// writable and cacheable, which is correct for RAM and wrong for a NIC, so the
+/// pages covering each device window are adjusted in place.
+fn map_devices(uart: &mut Serial, pml4: u64, devices: &Devices, hw: &Inventory) {
+    let mut windows = [Window::empty(); MAX_WINDOWS];
+    let mut count = 0;
+    note_window(&mut windows,&mut count,devices.local_apic,4096);
+    note_window(&mut windows,&mut count,devices.io_apic,4096);
+    note_window(&mut windows,&mut count,devices.mcfg_base,devices.mcfg_bytes);
+    if let Some(display) = hw.display {
+        note_window(&mut windows,&mut count,display.framebuffer_base,display.framebuffer_size as u64);
+    }
+
+    let mut marked = 0usize;
+    for window in windows[..count].iter() {
+        match unsafe { paging::map_uncached(pml4,window.base,window.bytes) } {
+            Ok(pages) => marked += pages,
+            Err(error) => { let _ = writeln!(uart,"ERR mmio base={:#x} bytes={} {:?}",window.base,window.bytes,error); }
+        }
+    }
+    unsafe {
+        paging::reload(pml4);
+        WINDOWS = windows;
+        WINDOW_COUNT = count;
+    }
+    let _ = writeln!(uart,"OK mmio windows={} pages={} flushed=true",count,marked);
+    for window in windows[..count].iter() {
+        let uncached = unsafe { paging::is_uncached(pml4,window.base) };
+        let _ = writeln!(uart,"OK mmio window base={:#x} bytes={} uncached={}",window.base,window.bytes,uncached);
+    }
+}
+
+fn mmio_report(uart: &mut Serial) {
+    let pml4 = unsafe { KERNEL_CR3 };
+    if pml4 == 0 {
+        let _ = writeln!(uart,"ERR mmio unavailable reason=no-paging");
+        return;
+    }
+    let count = unsafe { WINDOW_COUNT };
+    let _ = writeln!(uart,"OK mmio windows={}",count);
+    for index in 0..count {
+        let window = unsafe { WINDOWS[index] };
+        let uncached = unsafe { paging::is_uncached(pml4,window.base) };
+        let _ = writeln!(uart,"OK mmio window base={:#x} bytes={} uncached={}",window.base,window.bytes,uncached);
+    }
+}
+
 /// Report the ACPI tables the firmware published.
 ///
 /// The root pointer address came from the UEFI configuration table; everything
 /// else is re-read and re-validated here, because a table the firmware handed
 /// over is data, not something to trust.
-fn report_acpi(uart: &mut Serial) {
+fn report_acpi(uart: &mut Serial) -> Devices {
+    let mut devices = Devices::default();
     let address = unsafe { ACPI_RSDP };
     let Some(root) = (unsafe { acpi::rsdp_at(address) }) else {
         let _ = writeln!(uart,"ERR acpi-rsdp unavailable address={:#x}",address);
-        return;
+        return devices;
     };
     let (root_address, wide) = root.root();
     let _ = writeln!(uart,"OK acpi-rsdp revision={} root={:#x} wide={}",
         root.revision,root_address,wide);
     let Some(table) = (unsafe { acpi::table_at(root_address) }) else {
         let _ = writeln!(uart,"ERR acpi-root unavailable address={:#x}",root_address);
-        return;
+        return devices;
     };
     let mut addresses = [0u64; 32];
     let count = match acpi::table_addresses(table,wide,&mut addresses) {
         Ok(count) => count,
-        Err(error) => { let _ = writeln!(uart,"ERR acpi-root {:?}",error); return; }
+        Err(error) => { let _ = writeln!(uart,"ERR acpi-root {:?}",error); return devices; }
     };
     let _ = writeln!(uart,"OK acpi-tables count={}",count);
     let mut madt_address = 0u64;
@@ -706,20 +796,30 @@ fn report_acpi(uart: &mut Serial) {
     }
     match (madt_address != 0).then(|| unsafe { acpi::table_at(madt_address) }).flatten() {
         Some(table) => match acpi::madt(table) {
-            Ok(madt) => { let _ = writeln!(uart,"OK acpi-madt local-apic={:#x} processors={} enabled={} io-apics={} io-apic={:#x} overrides={} legacy-8259={}",
-                madt.local_apic,madt.processors,madt.enabled,madt.io_apics,madt.io_apic_base,madt.overrides,madt.legacy_8259); }
+            Ok(madt) => {
+                devices.local_apic = madt.local_apic;
+                devices.io_apic = madt.io_apic_base;
+                let _ = writeln!(uart,"OK acpi-madt local-apic={:#x} processors={} enabled={} io-apics={} io-apic={:#x} overrides={} legacy-8259={}",
+                    madt.local_apic,madt.processors,madt.enabled,madt.io_apics,madt.io_apic_base,madt.overrides,madt.legacy_8259);
+            }
             Err(error) => { let _ = writeln!(uart,"ERR acpi-madt {:?}",error); }
         },
         None => { let _ = writeln!(uart,"ERR acpi-madt absent"); }
     }
     match (mcfg_address != 0).then(|| unsafe { acpi::table_at(mcfg_address) }).flatten() {
         Some(table) => match acpi::mcfg(table) {
-            Ok(mcfg) => { let _ = writeln!(uart,"OK acpi-mcfg base={:#x} segment={} bus={}-{} entries={}",
-                mcfg.base,mcfg.segment,mcfg.start_bus,mcfg.end_bus,mcfg.entries); }
+            Ok(mcfg) => {
+                devices.mcfg_base = mcfg.base;
+                // One megabyte of configuration space per bus.
+                devices.mcfg_bytes = (u64::from(mcfg.end_bus) - u64::from(mcfg.start_bus) + 1) * 1024 * 1024;
+                let _ = writeln!(uart,"OK acpi-mcfg base={:#x} segment={} bus={}-{} entries={}",
+                    mcfg.base,mcfg.segment,mcfg.start_bus,mcfg.end_bus,mcfg.entries);
+            }
             Err(error) => { let _ = writeln!(uart,"ERR acpi-mcfg {:?}",error); }
         },
         None => { let _ = writeln!(uart,"OK acpi-mcfg absent"); }
     }
+    devices
 }
 
 /// Boot state carried across the stack switch.

@@ -319,6 +319,7 @@ mod tests {
 
     #[test]
     fn init_rejects_regions_it_cannot_manage() {
+        let _lock = crate::test_lock::acquire();
         let base = addr_of_mut!(SMALL.0) as usize;
         let mut heap = Heap::empty();
         assert!(!unsafe { heap.init(0, 4096) });
@@ -332,6 +333,7 @@ mod tests {
 
     #[test]
     fn allocations_are_distinct_aligned_and_writable() {
+        let _lock = crate::test_lock::acquire();
         let base = addr_of_mut!(SMALL.0) as usize;
         let mut heap = heap_over(addr_of_mut!(SMALL.0), 4096);
 
@@ -366,6 +368,7 @@ mod tests {
 
     #[test]
     fn free_list_accounting_covers_every_byte() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(MEDIUM.0), 64 * 1024);
         let mut check = |heap: &Heap| {
             let report = unsafe { heap.report() }.expect("valid free list");
@@ -396,6 +399,7 @@ mod tests {
 
     #[test]
     fn freed_blocks_are_reused_for_larger_requests() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(CHURN.0), 64 * 1024);
         // Carve the heap into a run of small live blocks.
         let mut held = [core::ptr::null_mut(); 16];
@@ -417,6 +421,7 @@ mod tests {
 
     #[test]
     fn large_alignments_are_honoured_and_waste_nothing() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(ALIGNED.0), 64 * 1024);
         for align in [16usize, 32, 64, 256, 4096] {
             let pointer = unsafe { heap.allocate(100, align) }.expect("aligned block");
@@ -433,6 +438,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_alignment_and_oversized_requests() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(TIGHT.0), 4096);
         assert_eq!(unsafe { heap.allocate(8, 3) }, None, "not a power of two");
         assert_eq!(unsafe { heap.allocate(8, 0) }, None);
@@ -445,6 +451,7 @@ mod tests {
 
     #[test]
     fn foreign_pointers_are_ignored() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(SMALL.0), 4096);
         let pointer = unsafe { heap.allocate(64, 8) }.expect("block");
         let allocated = heap.allocated();
@@ -464,6 +471,7 @@ mod tests {
 
     #[test]
     fn zero_sized_requests_still_return_unique_blocks() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(TIGHT.0), 4096);
         let a = unsafe { heap.allocate(0, 8) }.expect("a");
         let b = unsafe { heap.allocate(0, 8) }.expect("b");
@@ -478,6 +486,7 @@ mod tests {
 
     #[test]
     fn report_detects_a_corrupted_list() {
+        let _lock = crate::test_lock::acquire();
         let mut heap = heap_over(addr_of_mut!(MEDIUM.0), 4096);
         let a = unsafe { heap.allocate(64, 8) }.expect("a");
         let b = unsafe { heap.allocate(64, 8) }.expect("b");
@@ -493,6 +502,7 @@ mod tests {
 
     #[test]
     fn header_and_minimum_block_sizes_agree() {
+        let _lock = crate::test_lock::acquire();
         assert_eq!(BLOCK_HEADER, 16);
         assert_eq!(MIN_BLOCK, BLOCK_HEADER);
         assert_eq!(align_up(1, 16), 16);
