@@ -48,6 +48,24 @@ pub fn stats() -> Stats {
     }
 }
 
+/// Take one frame for the kernel's own use, such as the page tables.
+///
+/// # Safety
+/// Must run after `init`.
+pub unsafe fn reserve() -> Option<u64> {
+    let allocator = &mut *ptr::addr_of_mut!(FRAMES);
+    allocator.allocate()
+}
+
+/// Return a frame taken by `reserve`.
+///
+/// # Safety
+/// The frame must come from `reserve` and not be in use.
+pub unsafe fn give_back(frame: u64) -> bool {
+    let allocator = &mut *ptr::addr_of_mut!(FRAMES);
+    allocator.release(frame)
+}
+
 /// Take, check and return `count` frames.
 ///
 /// Every frame must come back aligned, distinct and cleared, and every frame

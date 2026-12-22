@@ -138,7 +138,7 @@ def main():
             # Unrecoverable: #GP must report the fault and stop, not resume.
             process.stdin.write(b"fault gp\n")
             process.stdin.flush()
-            halted = read_until(b"FATAL cpu-fault", 20, "fault gp")
+            halted = read_until(b"action=halt", 20, "fault gp")
             for marker in ["ERR cpu-exception vector=13 name=general-protection", "action=halt"]:
                 if marker not in halted:
                     raise AssertionError(f"fault gp: missing {marker!r} in {halted!r}")

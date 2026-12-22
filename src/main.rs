@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod allocator;
 mod frames;
+mod kstack;
 mod serial;
 mod fwcfg;
 mod firmware_hw;
@@ -23,11 +24,12 @@ use bedrock::{
     hardware::Inventory,
     interrupts,
     page,
+    paging,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
     protocol::{decode_hex, parse, Command, MAX_LINE},
     qwen::{self, Qwen, Scratch},
 };
-use core::{alloc::Layout, arch::x86_64::{__cpuid,__cpuid_count}, fmt::Write, ptr, slice};
+use core::{alloc::Layout, arch::x86_64::{__cpuid,__cpuid_count}, ffi::c_void, fmt::Write, ptr, slice};
 
 static mut LLM_SCRATCH: Scratch = Scratch::new();
 use serial::Serial;
@@ -36,6 +38,8 @@ use serial::Serial;
 const MAX_REGIONS: usize = 64;
 /// Largest single `alloc` probe the service will run.
 const MAX_ALLOC_PROBE: usize = 64 * 1024;
+/// PML4 the kernel installed, or 0 if it kept the firmware tables.
+static mut KERNEL_CR3: u64 = 0;
 
 #[no_mangle]
 pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::SystemTable) -> usize {
@@ -129,6 +133,13 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Ok(report) => { let _ = writeln!(uart,"OK heap-self-test blocks={} free_bytes={}",report.blocks,report.free_bytes); }
         Err(error) => { let _ = writeln!(uart,"ERR heap-self-test reason={:?}",error); }
     }
+    // Build the kernel's own page tables and load them. Everything so far ran on
+    // the firmware tables, so a bad map is reported here rather than becoming a
+    // triple fault; on any failure the firmware tables stay in place.
+    let paging_ready = match unsafe { install_paging(&mut uart,&hw,heap_region) } {
+        Some(pml4) => { KERNEL_CR3 = pml4; true }
+        None => false,
+    };
     let mut guard = Guard::new();
     let thermal = thermal_supported();
     if !simd_supported() { guard.latch(Fault::CpuUnsupported); }
@@ -171,6 +182,21 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
     }
     let visible = status_screen::show(hw.display,self_test,selected.is_some(),guard.allowed());
     let _ = writeln!(uart,"OK status-screen={}",if visible {"drawn"} else {"unavailable"});
+    if paging_ready {
+        // Hand the boot state to the kernel stack. The firmware stack is
+        // abandoned rather than reused, which is what keeps this structure
+        // valid for the rest of the run.
+        let boot = Boot {
+            memory,
+            catalog: &catalog as *const Catalog,
+            selected,
+            hw: &hw as *const Inventory,
+            guard,
+            thermal,
+        };
+        let _ = writeln!(uart,"OK stack-switch top={:#x} bytes={}",kstack::stack_top(),kstack::STACK_BYTES);
+        unsafe { kstack::switch(kstack::stack_top(),kernel_entry,&boot as *const Boot as *mut c_void) }
+    }
     server(uart, memory, &catalog, selected, &hw, guard, thermal)
 }
 
@@ -411,6 +437,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                                 handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
                             }
                         }
+                        (Some("paging"), None) => paging_report(&mut uart),
                         (Some("frames"), None) => frames_report(&mut uart),
                         (Some("frames"), Some(count)) => frames_test(&mut uart,count),
                         (Some("heap"), None) => heap_report(&mut uart),
@@ -632,6 +659,142 @@ fn alloc_probe(uart: &mut Serial,size: &str) {
         bytes,address,verified,before.allocated,during.allocated,after.allocated);
 }
 
+/// Boot state carried across the stack switch.
+///
+/// Every field is `Copy` or a raw pointer, so building it does not move
+/// anything the caller still needs. It is built on the firmware stack, which
+/// the switch abandons but never reuses, so the pointers stay valid.
+struct Boot {
+    memory: MemorySummary,
+    catalog: *const Catalog,
+    selected: Option<usize>,
+    hw: *const Inventory,
+    guard: Guard,
+    thermal: bool,
+}
+
+/// Entry point once the kernel is running on its own stack.
+extern "sysv64" fn kernel_entry(context: *mut c_void) -> ! {
+    // SAFETY: `context` points at the `Boot` built by `efi_main` immediately
+    // before the switch, on a stack nothing writes to again.
+    let boot = unsafe { &*context.cast::<Boot>() };
+    server(
+        Serial,
+        boot.memory,
+        unsafe { &*boot.catalog },
+        boot.selected,
+        unsafe { &*boot.hw },
+        boot.guard,
+        boot.thermal,
+    )
+}
+
+/// Build the kernel page tables and load them into CR3.
+///
+/// Returns the PML4 frame on success. Every failure path releases the frames it
+/// took and leaves the firmware tables loaded, so a mapping mistake costs the
+/// kernel its own page tables rather than the boot.
+unsafe fn install_paging(uart: &mut Serial, hw: &Inventory, heap: page::Region) -> Option<u64> {
+    const NEEDED: usize = paging::WINDOWS + 3;
+    let mut used = [0u64; NEEDED];
+    let mut taken = 0;
+    while taken < NEEDED {
+        match frames::reserve() {
+            Some(frame) => { used[taken] = frame; taken += 1; }
+            None => {
+                release_tables(&used[..taken]);
+                let _ = writeln!(uart,"ERR paging-unavailable reason=frames-exhausted");
+                return None;
+            }
+        }
+    }
+    let pml4 = used[0];
+    let pdpt = used[1];
+    let directories = &used[2..2 + paging::WINDOWS];
+    let page_table = used[2 + paging::WINDOWS];
+
+    paging::zero(pml4);
+    paging::zero(pdpt);
+    paging::zero(page_table);
+    for directory in directories {
+        paging::zero(*directory);
+    }
+    paging::write_entry(pml4, 0, paging::entry(pdpt, paging::PRESENT | paging::WRITABLE));
+    for (window, directory) in directories.iter().enumerate() {
+        paging::write_entry(pdpt, window, paging::entry(*directory, paging::PRESENT | paging::WRITABLE));
+        paging::map_huge_window(*directory, window as u64 * paging::GIB_BYTES, paging::PRESENT | paging::WRITABLE);
+    }
+
+    // Split the 2 MiB region holding the kernel stack down to 4 KiB pages so the
+    // guard page below it can be left absent. The guard is a field of its own,
+    // so clearing its entry cannot unmap anything else.
+    let guard_page = kstack::guard_address();
+    let address = paging::split(guard_page);
+    if address.pdpt >= paging::WINDOWS {
+        release_tables(&used);
+        let _ = writeln!(uart,"ERR paging-unavailable reason=stack-above-window guard={:#x}",guard_page);
+        return None;
+    }
+    paging::split_huge(directories[address.pdpt], address.directory, page_table);
+    paging::clear_entry(page_table, address.table);
+
+    // Spot-check the map while the firmware tables are still the active ones.
+    let mut identity = [0u64; 8];
+    let mut count = 0;
+    identity[count] = install_paging as usize as u64; count += 1;
+    identity[count] = ptr::addr_of!(LLM_SCRATCH) as u64; count += 1;
+    identity[count] = kstack::stack_top() - 8; count += 1;
+    if !heap.is_empty() {
+        identity[count] = heap.start; count += 1;
+        identity[count] = heap.end() - 1; count += 1;
+    }
+    if let Some(display) = hw.display {
+        if display.framebuffer_base != 0 && count + 2 <= identity.len() {
+            identity[count] = display.framebuffer_base; count += 1;
+            if display.framebuffer_size > 0 {
+                identity[count] = display.framebuffer_base + display.framebuffer_size as u64 - 1;
+                count += 1;
+            }
+        }
+    }
+    match paging::verify(pml4,&identity[..count],&[guard_page]) {
+        Ok(()) => {}
+        Err(error) => {
+            release_tables(&used);
+            let _ = writeln!(uart,"ERR paging-verify {:?}",error);
+            return None;
+        }
+    }
+
+    let _ = writeln!(uart,"OK paging-tables windows={} identity_bytes={} guard={:#x} checked={}",
+        paging::WINDOWS,paging::IDENTITY_BYTES,guard_page,count);
+    core::arch::asm!("mov cr3, {}", in(reg) pml4, options(nostack));
+    let _ = writeln!(uart,"OK paging-enabled cr3={:#x}",pml4);
+    Some(pml4)
+}
+
+unsafe fn release_tables(frames_used: &[u64]) {
+    for &frame in frames_used {
+        frames::give_back(frame);
+    }
+}
+
+fn paging_report(uart: &mut Serial) {
+    let cr3: u64;
+    unsafe { core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
+    let pml4 = cr3 & paging::ADDRESS_MASK;
+    let installed = unsafe { KERNEL_CR3 };
+    let guard_page = kstack::guard_address();
+    if installed == 0 {
+        let _ = writeln!(uart,"OK paging active=false cr3={:#x} guard={:#x}",pml4,guard_page);
+        return;
+    }
+    let guard_mapping = unsafe { paging::translate(pml4,guard_page) };
+    let stack_mapping = unsafe { paging::translate(pml4,kstack::stack_top() - 8) };
+    let _ = writeln!(uart,"OK paging active=true cr3={:#x} identity_bytes={} windows={} stack_top={:#x} stack_bytes={} guard={:#x} guard-mapping={:?} stack-mapping={:?}",
+        pml4,paging::IDENTITY_BYTES,paging::WINDOWS,kstack::stack_top(),kstack::STACK_BYTES,guard_page,guard_mapping,stack_mapping);
+}
+
 /// Raise a real CPU exception, so the IDT and the recovery path are exercised
 /// by the same instructions a bad request would hit.
 fn trigger(kind: &str, uart: &mut Serial) {
@@ -648,6 +811,10 @@ fn trigger(kind: &str, uart: &mut Serial) {
             // A reserved CR0 bit is rejected before the write commits, so the
             // #GP this raises cannot leave the machine in a modified state.
             core::arch::asm!("mov rax, 0x8000000000000000","mov cr0, rax",options(nostack))
+        },
+        "guard" => unsafe {
+            // The guard page below the kernel stack is deliberately unmapped.
+            ptr::write_volatile(kstack::guard_address() as *mut u8,1);
         },
         _ => { let _ = writeln!(uart,"ERR request unknown-fault"); }
     }

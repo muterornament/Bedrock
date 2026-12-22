@@ -10,6 +10,7 @@ pub mod hardware;
 pub mod heap;
 pub mod interrupts;
 pub mod page;
+pub mod paging;
 
 pub mod catalog;
 pub mod safety;

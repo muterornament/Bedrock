@@ -99,7 +99,38 @@ and inside the pool, the pool returns to full size after a self-test, the heap
 accounts for every byte after real allocations, and an over-large request is
 refused instead of halting.
 
-Still outstanding: paging, a kernel-owned stack, and a scheduler.
+Still outstanding: a scheduler.
+
+## Paging and the kernel stack
+
+The kernel builds and loads its own page tables: a flat identity map of the low
+8 GiB using 2 MiB pages, then one 2 MiB region split down to 4 KiB pages so a
+single page can be left absent. Identity mapping is deliberate — the image, the
+heap, the frame pool, the model and the framebuffer all sit below 8 GiB, so
+loading CR3 cannot invalidate a pointer the kernel already holds.
+
+That one absent page is the guard under the kernel stack. The stack lives in a
+static area with a whole page reserved below it, and because the guard is a
+field of the same object, clearing its entry cannot unmap anything else. Once
+the tables are loaded the kernel moves onto that stack and never returns to the
+firmware one, carrying the remaining boot state in a structure left where it was
+built.
+
+Before CR3 is touched, the new tables are walked and checked: every address the
+kernel needs must map to itself, and the guard must map to nothing. This runs
+while the firmware tables are still active, so a mapping mistake is reported and
+the old tables stay loaded — the kernel loses its own page tables rather than
+the boot.
+
+```text
+paging
+fault guard
+```
+
+`tests/paging_boot.py` boots the image and checks that CR3 really changed, that
+the guard is absent while the stack above it is mapped, that the timer,
+inference, allocation and fault recovery all still work on the new stack, and
+that touching the guard raises a page fault naming the guard address.
 
 ## Current capabilities
 
@@ -119,14 +150,16 @@ exception gates, remapped 8259A, 100 Hz 8254 tick counter, and fail-closed
 fault recovery that resumes data-level faults and halts on the rest.
 - Intrusive physical frame allocator over the firmware memory map, and a
 first-fit kernel heap behind a `GlobalAlloc`.
+- Kernel-owned 4-level page tables, an identity map of the low 8 GiB with a
+guard page under a 32 KiB kernel stack, and a verified one-way switch onto it.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
 single-core and single-request-at-a-time, and there is no guest network stack,
-filesystem, paging, scheduler, authentication, GPU runtime or
+filesystem, scheduler, authentication, GPU runtime or
 guest LLM tokenizer (the experimental Qwen path tokenizes on the host). The
-kernel continues using the firmware-provided stack and page tables after the
-boot-services handoff. The supported development target is
+kernel installs its own page tables and runs on its own stack, but its heap is
+fixed at 1 MiB and it has no scheduler. The supported development target is
 QEMU with an emulated 16550 COM1 UART; real hardware is not yet validated.
 
 ## Build and run (Linux / WSL)
@@ -223,7 +256,7 @@ calculated outputs.
 | --- | --- |
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
-| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator and the heap are delivered; paging, a kernel stack and a scheduler remain |
+| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
 | Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |

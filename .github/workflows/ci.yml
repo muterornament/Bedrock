@@ -60,6 +60,14 @@ jobs:
           name: bedrock-memory-results
           path: target/memory-results.json
           if-no-files-found: ignore
+      - name: Verify page tables, guard page and kernel stack
+        run: python3 tests/paging_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-paging-results
+          path: target/paging-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4
