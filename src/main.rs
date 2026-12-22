@@ -1,6 +1,10 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+mod allocator;
+mod frames;
 mod serial;
 mod fwcfg;
 mod firmware_hw;
@@ -18,14 +22,20 @@ use bedrock::{
     memory::MemorySummary,
     hardware::Inventory,
     interrupts,
+    page,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
     protocol::{decode_hex, parse, Command, MAX_LINE},
     qwen::{self, Qwen, Scratch},
 };
-use core::{arch::x86_64::{__cpuid,__cpuid_count}, fmt::Write, ptr, slice};
+use core::{alloc::Layout, arch::x86_64::{__cpuid,__cpuid_count}, fmt::Write, ptr, slice};
 
 static mut LLM_SCRATCH: Scratch = Scratch::new();
 use serial::Serial;
+
+/// Conventional-memory regions the frame allocator will consider.
+const MAX_REGIONS: usize = 64;
+/// Largest single `alloc` probe the service will run.
+const MAX_ALLOC_PROBE: usize = 64 * 1024;
 
 #[no_mangle]
 pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::SystemTable) -> usize {
@@ -79,6 +89,46 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
     }
     unsafe { core::arch::asm!("sti", options(nostack)) };
     let _ = writeln!(uart,"OK interrupts-enabled timer-vector={}",interrupts::TIMER_VECTOR);
+    // Take over the conventional memory the firmware reported. The heap needs
+    // one contiguous range, which the intrusive frame list cannot promise, so
+    // it is carved out first and its region is added as a remainder instead.
+    let mut regions = [page::Region::empty(); MAX_REGIONS];
+    let mut region_count = 0;
+    let visited = uefi::conventional_regions(|start,bytes| {
+        if region_count < MAX_REGIONS {
+            let region = page::clamp_region(page::Region::new(start,bytes),page::FRAME_FLOOR);
+            if !region.is_empty() {
+                regions[region_count] = region;
+                region_count += 1;
+            }
+        }
+    }).unwrap_or(0);
+    let mut carved = None;
+    let mut remainder = page::Region::empty();
+    let mut heap_region = page::Region::empty();
+    if let Some((index,heap,rest)) = page::carve_heap(&regions[..region_count]) {
+        carved = Some(index);
+        remainder = rest;
+        heap_region = heap;
+    }
+    let added = unsafe { frames::init(&regions[..region_count],carved,remainder) };
+    let _ = writeln!(uart,"OK frames-ready regions={} visited={} frames={} bytes={}",
+        region_count,visited,added,added * page::FRAME_BYTES);
+    if heap_region.is_empty() {
+        let _ = writeln!(uart,"ERR heap-unavailable reason=no-conventional-region");
+    } else if unsafe { allocator::init(heap_region.start as usize,heap_region.bytes as usize) } {
+        let _ = writeln!(uart,"OK heap-ready base={:#x} bytes={}",heap_region.start,heap_region.bytes);
+    } else {
+        let _ = writeln!(uart,"ERR heap-init-rejected bytes={}",heap_region.bytes);
+    }
+    match unsafe { frames::self_test(4) } {
+        Ok(count) => { let _ = writeln!(uart,"OK frames-self-test frames={}",count); }
+        Err(reason) => { let _ = writeln!(uart,"ERR frames-self-test reason={}",reason); }
+    }
+    match unsafe { allocator::report() } {
+        Ok(report) => { let _ = writeln!(uart,"OK heap-self-test blocks={} free_bytes={}",report.blocks,report.free_bytes); }
+        Err(error) => { let _ = writeln!(uart,"ERR heap-self-test reason={:?}",error); }
+    }
     let mut guard = Guard::new();
     let thermal = thermal_supported();
     if !simd_supported() { guard.latch(Fault::CpuUnsupported); }
@@ -361,6 +411,10 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                                 handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
                             }
                         }
+                        (Some("frames"), None) => frames_report(&mut uart),
+                        (Some("frames"), Some(count)) => frames_test(&mut uart,count),
+                        (Some("heap"), None) => heap_report(&mut uart),
+                        (Some("alloc"), Some(size)) if words.next().is_none() => alloc_probe(&mut uart,size),
                         (Some("ticks"), None) => {
                             let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
                                 timer::ticks(),timer::millis(),timer::FREQUENCY,timer::divisor());
@@ -518,6 +572,64 @@ fn generate(uart: &mut Serial, model: Option<&Qwen<'_>>, command: &str,guard: &m
         }
     }
     let _ = writeln!(uart, "OK generation-done count={}", generated);
+}
+
+fn frames_report(uart: &mut Serial) {
+    let stats = frames::stats();
+    let _ = writeln!(uart,"OK frames total={} used={} free={} total_bytes={} free_bytes={}",
+        stats.total,stats.used,stats.free,stats.total_bytes,stats.free_bytes);
+}
+
+/// `frames test` takes four frames; `frames <n>` takes n, between 1 and 16.
+fn frames_test(uart: &mut Serial,count: &str) {
+    let wanted = if count == "test" {
+        4
+    } else {
+        match count.parse::<u64>() {
+            Ok(value) if (1..=frames::MAX_TEST_FRAMES as u64).contains(&value) => value,
+            _ => { let _ = writeln!(uart,"ERR request frame-count"); return; }
+        }
+    };
+    match unsafe { frames::self_test(wanted) } {
+        Ok(verified) => { let _ = writeln!(uart,"OK frames-test verified={} released={}",verified,verified); }
+        Err(reason) => { let _ = writeln!(uart,"ERR frames-test reason={}",reason); }
+    }
+}
+
+fn heap_report(uart: &mut Serial) {
+    let stats = allocator::stats();
+    let _ = writeln!(uart,"OK heap ready={} bytes={} allocated={} available={} peak={} blocks={} allocations={} failures={}",
+        stats.ready,stats.size,stats.allocated,stats.available,stats.peak,stats.blocks,stats.allocations,stats.failures);
+}
+
+/// Allocate through the global allocator, fill it, read it back and release it,
+/// reporting the heap's live bytes at each step.
+fn alloc_probe(uart: &mut Serial,size: &str) {
+    let bytes = match size.parse::<usize>() {
+        Ok(value) if value != 0 && value <= MAX_ALLOC_PROBE => value,
+        _ => { let _ = writeln!(uart,"ERR request size"); return; }
+    };
+    let layout = match Layout::from_size_align(bytes,16) {
+        Ok(layout) => layout,
+        Err(_) => { let _ = writeln!(uart,"ERR request size"); return; }
+    };
+    let before = allocator::stats();
+    let pointer = unsafe { alloc::alloc::alloc(layout) };
+    if pointer.is_null() {
+        let _ = writeln!(uart,"ERR alloc unavailable bytes={}",bytes);
+        return;
+    }
+    unsafe { ptr::write_bytes(pointer,0x5a,bytes) };
+    let mut verified = true;
+    for index in 0..bytes {
+        if unsafe { ptr::read_volatile(pointer.add(index)) } != 0x5a { verified = false; break; }
+    }
+    let address = pointer as u64;
+    let during = allocator::stats();
+    unsafe { alloc::alloc::dealloc(pointer,layout) };
+    let after = allocator::stats();
+    let _ = writeln!(uart,"OK alloc bytes={} address={:#x} verified={} allocated={}->{}->{}",
+        bytes,address,verified,before.allocated,during.allocated,after.allocated);
 }
 
 /// Raise a real CPU exception, so the IDT and the recovery path are exercised

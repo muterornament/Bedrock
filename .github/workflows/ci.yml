@@ -52,6 +52,14 @@ jobs:
           name: bedrock-interrupt-results
           path: target/interrupt-results.json
           if-no-files-found: ignore
+      - name: Verify frame allocator and kernel heap
+        run: python3 tests/memory_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-memory-results
+          path: target/memory-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4

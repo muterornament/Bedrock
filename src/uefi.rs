@@ -1,7 +1,7 @@
 //! Minimal x86-64 UEFI ABI definitions for the boot handoff.
 //! Boot Services offset assertions are checked at compile time.
 
-use bedrock::memory::{summarize, MemorySummary};
+use bedrock::memory::{for_each_conventional, summarize, MemorySummary};
 use core::{ffi::c_void, ptr, slice};
 
 pub type Handle = *mut c_void;
@@ -87,6 +87,24 @@ const _: () = {
 struct MapBuffer([u8; MAP_CAPACITY]);
 static mut MAP: MapBuffer = MapBuffer([0; MAP_CAPACITY]);
 
+/// Size and stride of the map captured by the last successful handoff. The
+/// buffer is kept so the frame allocator can read the regions themselves, not
+/// just the summary.
+static mut MAP_SIZE: usize = 0;
+static mut MAP_STRIDE: usize = 0;
+
+/// Visit the conventional regions from the memory map captured at handoff.
+/// Returns the number visited, or `None` if no map was captured.
+pub fn conventional_regions(mut visit: impl FnMut(u64, u64)) -> Option<usize> {
+    let (size, stride) = unsafe { (MAP_SIZE, MAP_STRIDE) };
+    if size == 0 || size > MAP_CAPACITY || stride == 0 {
+        return None;
+    }
+    let buffer = ptr::addr_of!(MAP.0).cast::<u8>();
+    let map = unsafe { slice::from_raw_parts(buffer, size) };
+    for_each_conventional(map, stride, visit).ok()
+}
+
 /// Obtain a fresh memory-map key and leave firmware boot services. No firmware
 /// call intervenes between GetMemoryMap and ExitBootServices. If the key is
 /// stale, only these two boot service calls are used to retry.
@@ -128,6 +146,8 @@ pub unsafe fn exit_boot_services(
         if last == SUCCESS {
             // No firmware console, timer, or interrupt handlers are used
             // beyond this point. We have not installed our own IDT yet.
+            MAP_SIZE = size;
+            MAP_STRIDE = stride;
             core::arch::asm!("cli", options(nomem, nostack));
             return Ok(summary);
         }

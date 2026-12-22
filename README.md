@@ -68,8 +68,38 @@ fault divide|breakpoint|overflow|opcode|protection
 while the kernel is idle, that each recoverable fault is reported and resumed,
 and that `#GP` stops the machine.
 
-Still outstanding for Stage 2: a page allocator, a kernel heap and a timer
-scheduler.
+## Memory
+
+The kernel takes over every conventional region the firmware reported, above
+the first megabyte. Frames are tracked by an intrusive free list: each free
+frame's first eight bytes hold the address of the next free frame, so the
+allocator needs no bitmap, no side table and no bootstrap allocation of its
+own. `allocate` clears a frame before returning it, and `release` rejects an
+address it could not have issued.
+
+The heap needs one contiguous range, which a frame list cannot promise, so a
+quarter of the largest conventional region is carved out up front (between
+64 KiB and 1 MiB) and its remainder goes to the frame allocator instead. The
+heap is a first-fit free list with a 16-byte header before every payload and
+address-ordered insertion, so freeing merges neighbours. `alloc` is wired to it
+through a `GlobalAlloc`, which is what makes `Vec` and `Box` available to the
+kernel.
+
+```text
+frames
+frames test
+frames 8
+heap
+alloc 4096
+```
+
+`tests/memory_boot.py` boots the image and checks the same contracts the unit
+tests check against synthetic buffers: frames are aligned, distinct, cleared
+and inside the pool, the pool returns to full size after a self-test, the heap
+accounts for every byte after real allocations, and an over-large request is
+refused instead of halting.
+
+Still outstanding: paging, a kernel-owned stack, and a scheduler.
 
 ## Current capabilities
 
@@ -87,11 +117,13 @@ scheduler.
 - Kernel-owned GDT, TSS with a dedicated double-fault stack, IDT with 32
 exception gates, remapped 8259A, 100 Hz 8254 tick counter, and fail-closed
 fault recovery that resumes data-level faults and halts on the rest.
+- Intrusive physical frame allocator over the firmware memory map, and a
+first-fit kernel heap behind a `GlobalAlloc`.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
 single-core and single-request-at-a-time, and there is no guest network stack,
-filesystem, heap allocator, paging, scheduler, authentication, GPU runtime or
+filesystem, paging, scheduler, authentication, GPU runtime or
 guest LLM tokenizer (the experimental Qwen path tokenizes on the host). The
 kernel continues using the firmware-provided stack and page tables after the
 boot-services handoff. The supported development target is
@@ -191,7 +223,7 @@ calculated outputs.
 | --- | --- |
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
-| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts and fault recovery are delivered; paging, page allocator, heap and a scheduler remain |
+| Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator and the heap are delivered; paging, a kernel stack and a scheduler remain |
 | Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
