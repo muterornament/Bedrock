@@ -22,6 +22,7 @@ use bedrock::{
     catalog::{self, Catalog, Entry, Kind, State},
     dma,
     e1000,
+    net,
     safety::{Guard, Fault},
     memory::MemorySummary,
     hardware::Inventory,
@@ -172,6 +173,11 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
     if paging_ready {
         map_devices(&mut uart,unsafe { KERNEL_CR3 },&devices,&hw);
         scan_pci(&mut uart,unsafe { KERNEL_CR3 },&devices);
+        if let Some(network) = unsafe { NIC_DEVICE } {
+            if let pci::Bar::Memory { address, .. } = network.bar {
+                program_transmit(&mut uart,address);
+            }
+        }
     }
     let mut guard = Guard::new();
     let thermal = thermal_supported();
@@ -925,6 +931,7 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
 
     // A network controller is only useful once its register window is mapped
     // and marked uncached; until then every read of it would be a guess.
+    unsafe { NIC_DEVICE = scan.network };
     let Some(network) = scan.network else {
         let _ = writeln!(uart,"OK pci-network absent");
         return scan;
@@ -958,6 +965,20 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
 const RESET_POLL_LIMIT: usize = 10_000;
 /// Set once the controller has been reset, so a second scan does not repeat it.
 static mut NIC_RESET_DONE: bool = false;
+/// The controller the scan found, kept for the transmit setup.
+static mut NIC_DEVICE: Option<NetworkDevice> = None;
+/// Set once the controller has been reset and its address read back, which is
+/// the only state in which programming its rings is safe.
+static mut NIC_TX_READY: bool = false;
+/// Most times the transmit poll will look before giving up.
+const TX_POLL_LIMIT: usize = 100_000;
+/// Bytes of descriptor ring the driver allocates: one page holds it twice over.
+const TX_RING_BYTES: u64 = (net::TX_DESCRIPTORS * net::DESCRIPTOR_BYTES) as u64;
+/// Bytes of frame buffer handed to the device.
+const TX_BUFFER_BYTES: u64 = 2048;
+/// Length of the frame the self-test sends.
+const TX_FRAME_BYTES: u16 = 60;
+
 /// Contiguous memory for descriptor rings, which a device walks by physical
 /// address and which the frame allocator cannot promise to keep in one piece.
 static mut DMA_POOL: dma::Pool = dma::Pool::empty();
@@ -1048,6 +1069,78 @@ fn report_mac(uart: &mut Serial, vendor: u16, device: u16, base: u64) {
     let mut after_text = [0u8; 17];
     let _ = writeln!(uart,"OK nic-mac-after-reset address={} valid={} same={}",
         after.to_text(&mut after_text),after.is_valid(),after == mac);
+    if after.is_valid() {
+        NIC_TX_READY = true;
+    }
+}
+
+/// Program the transmit ring and hand the controller one frame.
+///
+/// Everything before this only read the device. This writes a descriptor ring,
+/// three control registers and a doorbell, so it is bounded at every step: the
+/// poll gives up rather than spinning, and the ring comes from the contiguous
+/// pool because the controller walks it by physical address.
+///
+/// The frame goes nowhere in particular — what is being checked is that the
+/// controller accepted the descriptor at all. It reports that by setting the
+/// done bit in the descriptor and by advancing the ring head, which is the only
+/// visible evidence that it read memory the driver wrote.
+fn program_transmit(uart: &mut Serial, base: u64) {
+    if !unsafe { NIC_TX_READY } {
+        let _ = writeln!(uart,"ERR nic-tx skipped reason=controller-not-ready");
+        return;
+    }
+    let pool = unsafe { &mut *ptr::addr_of_mut!(DMA_POOL) };
+    let Some(ring) = pool.allocate(TX_RING_BYTES,16) else {
+        let _ = writeln!(uart,"ERR nic-tx ring-unavailable");
+        return;
+    };
+    let Some(buffer) = pool.allocate(TX_BUFFER_BYTES,16) else {
+        let _ = writeln!(uart,"ERR nic-tx buffer-unavailable");
+        return;
+    };
+    unsafe {
+        // A zeroed ring means every descriptor reads as free.
+        ptr::write_bytes(ring as *mut u8,0,TX_RING_BYTES as usize);
+        // A broadcast frame of zeros: the destination is every station, so the
+        // device will not reject it for being addressed to nobody.
+        ptr::write_bytes(buffer as *mut u8,0,TX_FRAME_BYTES as usize);
+        ptr::write_bytes(buffer as *mut u8,0xff,6);
+        ptr::write_volatile(ring as *mut net::Descriptor,net::Descriptor::transmit(buffer,TX_FRAME_BYTES));
+    }
+
+    unsafe {
+        write_register(base,e1000::REGISTER_TDBAL,ring as u32);
+        write_register(base,e1000::REGISTER_TDBAH,(ring >> 32) as u32);
+        write_register(base,e1000::REGISTER_TDLEN,TX_RING_BYTES as u32);
+        write_register(base,e1000::REGISTER_TDH,0);
+        write_register(base,e1000::REGISTER_TDT,0);
+        write_register(base,e1000::REGISTER_TIPG,e1000::TIPG_DEFAULT);
+        write_register(base,e1000::REGISTER_TCTL,
+            e1000::TCTL_EN | e1000::TCTL_PSP | e1000::TCTL_CT_ETHERNET | e1000::TCTL_COLD_FULL);
+        // The doorbell: one descriptor, so tail moves to slot one.
+        write_register(base,e1000::REGISTER_TDT,1);
+    }
+
+    let mut polls = 0;
+    let mut done = false;
+    let mut failed = false;
+    while polls < TX_POLL_LIMIT {
+        polls += 1;
+        let descriptor = unsafe { ptr::read_volatile(ring as *const net::Descriptor) };
+        if descriptor.done() {
+            done = true;
+            failed = descriptor.failed();
+            break;
+        }
+    }
+    let head = unsafe { read_register(base,e1000::REGISTER_TDH) };
+    let tail = unsafe { read_register(base,e1000::REGISTER_TDT) };
+    let _ = writeln!(uart,"OK nic-tx ring={:#x} buffer={:#x} bytes={} done={} error={} polls={} head={} tail={}",
+        ring,buffer,TX_FRAME_BYTES,done,failed,polls,head & 0xffff,tail & 0xffff);
+    if !done {
+        let _ = writeln!(uart,"ERR nic-tx reason=timeout the controller never completed the descriptor");
+    }
 }
 
 fn pci_report(uart: &mut Serial) {

@@ -27,6 +27,10 @@ NETWORK = re.compile(
 )
 STATUS = re.compile(r"nic-status value=(0x[0-9a-f]+) link-up=(\w+) init-done=(\w+)")
 RESET = re.compile(r"nic-reset cleared=(\w+) polls=(\d+)")
+TX = re.compile(
+    r"nic-tx ring=(0x[0-9a-f]+) buffer=(0x[0-9a-f]+) bytes=(\d+) done=(\w+) "
+    r"error=(\w+) polls=(\d+) head=(\d+) tail=(\d+)"
+)
 AFTER = re.compile(r"nic-mac-after-reset address=([0-9a-f:]{17}) valid=(\w+) same=(\w+)")
 MAC = re.compile(
     r"nic-mac address=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) valid=(\w+) local=(\w+) "
@@ -174,6 +178,30 @@ def main():
                 f"behaving as expected"
             )
 
+        # The controller must have accepted the descriptor. This is the only
+        # visible evidence that it read memory the driver wrote: a frame that
+        # goes nowhere and a frame that was never queued look identical, but a
+        # descriptor marked done means the device walked the ring.
+        transmit = TX.search(present)
+        if transmit is None:
+            raise AssertionError(f"e1000: no transmit report in {present!r}")
+        ring, buffer, length, done, error, polls, head, tail = transmit.groups()
+        if done != "true":
+            raise AssertionError(
+                f"e1000: the controller never completed the descriptor within "
+                f"{polls} polls: {transmit.group(0)!r}"
+            )
+        if error != "false":
+            raise AssertionError(f"e1000: the controller reported a transmit error: {transmit.group(0)!r}")
+        if int(length) < 60:
+            raise AssertionError(f"e1000: frame shorter than the Ethernet minimum: {length}")
+        if int(ring, 16) % 16 != 0 or int(buffer, 16) % 16 != 0:
+            raise AssertionError(f"e1000: ring or buffer is not aligned: {transmit.group(0)!r}")
+        if int(head) < 1:
+            raise AssertionError(
+                f"e1000: the descriptor completed but the ring head did not move: {transmit.group(0)!r}"
+            )
+
         # And the machine must still work with a reset controller on the bus.
         if "OK ticks=" not in present:
             raise AssertionError(f"e1000: the timer stopped after the reset: {present!r}")
@@ -184,6 +212,16 @@ def main():
             "reset_cleared": cleared == "true",
             "reset_polls": int(polls),
             "mac_after_reset": after_address,
+            "transmit": {
+                "ring": ring,
+                "buffer": buffer,
+                "bytes": int(length),
+                "done": done == "true",
+                "error": error == "false",
+                "polls": int(polls),
+                "head": int(head),
+                "tail": int(tail),
+            },
             "status": value,
             "link_up": link_up == "true",
             "init_done": init_done == "true",
@@ -208,6 +246,8 @@ def main():
             raise AssertionError(f"none: expected the kernel to report no NIC: {absent!r}")
         if NETWORK.search(absent) is not None:
             raise AssertionError(f"none: a NIC was reported on a machine without one: {absent!r}")
+        if TX.search(absent) is not None:
+            raise AssertionError(f"none: a frame was transmitted with no NIC present: {absent!r}")
         if MAC.search(absent) is not None:
             raise AssertionError(f"none: a station address was read with no NIC present: {absent!r}")
         results["without_nic"] = "absent"

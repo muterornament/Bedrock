@@ -20,6 +20,19 @@ pub const REGISTER_RAL0: u16 = 0x5400;
 /// Receive address, high 32 bits: the last two octets of the MAC.
 pub const REGISTER_RAH0: u16 = 0x5404;
 
+/// Transmit enable in the transmit control register.
+pub const TCTL_EN: u32 = 1 << 1;
+/// Pad short frames to the 64-byte minimum.
+pub const TCTL_PSP: u32 = 1 << 3;
+/// Collision threshold, 16 attempts, in the position the register expects.
+pub const TCTL_CT_ETHERNET: u32 = 0x10 << 4;
+/// Collision distance for a full-duplex link, in the position it expects.
+pub const TCTL_COLD_FULL: u32 = 0x40 << 12;
+/// Inter-packet gap for a 1000 Mbit link: the value the datasheet gives.
+pub const TIPG_DEFAULT: u32 = 0x0060_200a;
+/// Set link up in the control register.
+pub const CTRL_SET_LINK_UP: u32 = 1 << 6;
+
 /// Reset bit in the control register. Writing it starts a self-reset; the
 /// device clears it when the reset is complete.
 pub const CTRL_RESET: u32 = 1 << 26;
@@ -193,6 +206,35 @@ mod tests {
         assert!(MacAddress([0x52, 0x54, 0x00, 0x12, 0x34, 0x56]).is_local());
         // A real vendor OUI does not.
         assert!(!MacAddress([0x00, 0x1a, 0x2b, 0x00, 0x00, 0x01]).is_local());
+    }
+
+    #[test]
+    fn transmit_control_bits_sit_where_the_register_expects() {
+        let _lock = crate::test_lock::acquire();
+        // Enable and pad occupy single bits in the low byte.
+        assert_eq!(TCTL_EN, 0x2);
+        assert_eq!(TCTL_PSP, 0x8);
+        assert_eq!(TCTL_EN.count_ones(), 1);
+        assert_eq!(TCTL_PSP.count_ones(), 1);
+        assert_eq!(TCTL_EN & TCTL_PSP, 0);
+        // The collision fields are shifted into place, not raw values.
+        assert_eq!(TCTL_CT_ETHERNET, 0x100);
+        assert_eq!(TCTL_COLD_FULL, 0x4_0000);
+        assert_eq!(TCTL_CT_ETHERNET & 0xf, 0, "threshold must be shifted up");
+        assert_eq!(TCTL_COLD_FULL & 0xfff, 0, "distance must be shifted up");
+        // Enabling the transmitter must not collide with either field.
+        assert_eq!(TCTL_EN & (TCTL_CT_ETHERNET | TCTL_COLD_FULL), 0);
+        // And the whole word must leave the reserved high bits clear.
+        let control = TCTL_EN | TCTL_PSP | TCTL_CT_ETHERNET | TCTL_COLD_FULL;
+        assert_eq!(control >> 22, 0);
+        // The inter-packet gap is three 10-bit fields, so nothing may spill
+        // past bit 30. The datasheet value is 10, 8 and 6.
+        assert_eq!(TIPG_DEFAULT >> 30, 0);
+        assert_eq!(TIPG_DEFAULT & 0x3ff, 10);
+        assert_eq!((TIPG_DEFAULT >> 10) & 0x3ff, 8);
+        assert_eq!((TIPG_DEFAULT >> 20) & 0x3ff, 6);
+        assert_ne!(CTRL_SET_LINK_UP & CTRL_RESET, 0, "both live in CTRL");
+        assert_eq!(CTRL_SET_LINK_UP, 0x40);
     }
 
     #[test]

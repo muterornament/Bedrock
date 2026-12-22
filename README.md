@@ -300,6 +300,30 @@ The boot path takes two page-aligned blocks and checks they are distinct, which
 is the property a device depends on: a ring base off by sixteen bytes is a
 device reading a descriptor that straddles two of them.
 
+### Transmit
+
+Programming the ring is the first thing that writes to device memory rather
+than reading it: a zeroed descriptor ring from the contiguous pool, the base and
+length registers, the transmit control register, and then a doorbell write to
+the tail. The driver then hands the controller one broadcast frame.
+
+The frame goes nowhere in particular, and that is the point. A frame that was
+delivered and a frame that was never queued are indistinguishable from the
+serial log, so the check is not on the frame but on the controller: it sets the
+done bit in the descriptor and advances the ring head only if it actually read
+the memory the driver wrote. That is the one piece of evidence available without
+a peer on the other end.
+
+Every step is bounded. The poll gives up and says so rather than spinning, and
+the whole sequence is skipped unless the controller was reset and its station
+address read back first.
+
+```text
+pci
+```
+
+Still outstanding: the receive path and the TCP/IP transport.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -334,6 +358,8 @@ controller without writing to it.
 structures, plus a guarded, bounded controller reset.
 - A contiguous device pool carved at boot and handed out by a bump pointer, so
 descriptor rings are guaranteed physically contiguous.
+- A programmed transmit ring and a bounded, verifiable single-frame transmit,
+confirmed by the controller's done bit and ring head.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -439,7 +465,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset and a contiguous device pool are delivered; ring programming, the transmit path, storage and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool and a verified single-frame transmit are delivered; the receive path, the network stack and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 
