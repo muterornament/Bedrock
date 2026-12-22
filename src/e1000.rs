@@ -20,6 +20,30 @@ pub const REGISTER_RAL0: u16 = 0x5400;
 /// Receive address, high 32 bits: the last two octets of the MAC.
 pub const REGISTER_RAH0: u16 = 0x5404;
 
+/// Reset bit in the control register. Writing it starts a self-reset; the
+/// device clears it when the reset is complete.
+pub const CTRL_RESET: u32 = 1 << 26;
+
+/// Transmit control.
+pub const REGISTER_TCTL: u16 = 0x0400;
+/// Transmit inter-packet gap.
+pub const REGISTER_TIPG: u16 = 0x0410;
+/// Transmit descriptor ring: base low, base high, length, head, tail.
+pub const REGISTER_TDBAL: u16 = 0x3800;
+pub const REGISTER_TDBAH: u16 = 0x3804;
+pub const REGISTER_TDLEN: u16 = 0x3808;
+pub const REGISTER_TDH: u16 = 0x3810;
+pub const REGISTER_TDT: u16 = 0x3818;
+/// Receive descriptor ring: base low, base high, length, head, tail.
+pub const REGISTER_RDBAL: u16 = 0x2800;
+pub const REGISTER_RDBAH: u16 = 0x2804;
+pub const REGISTER_RDLEN: u16 = 0x2808;
+pub const REGISTER_RDH: u16 = 0x2810;
+pub const REGISTER_RDT: u16 = 0x2818;
+/// Interrupt mask set and clear.
+pub const REGISTER_IMS: u16 = 0x00d0;
+pub const REGISTER_IMC: u16 = 0x00d8;
+
 /// Status bit: the link is up.
 pub const STATUS_LINK_UP: u32 = 1 << 1;
 /// Status bit: the device has finished loading its EEPROM.
@@ -189,17 +213,51 @@ mod tests {
     }
 
     #[test]
-    fn register_offsets_are_word_aligned_and_inside_the_first_page() {
+    fn register_offsets_are_word_aligned_and_inside_the_mapped_window() {
         let _lock = crate::test_lock::acquire();
-        for offset in [
+        // The whole register file is 128 KiB. The window mapped for the device
+        // is one 2 MiB page, so every register has to fall inside it.
+        const WINDOW: u16 = 0x2000 * 16;
+        let registers = [
             REGISTER_CTRL,
             REGISTER_STATUS,
+            REGISTER_IMS,
+            REGISTER_IMC,
+            REGISTER_TCTL,
+            REGISTER_TIPG,
+            REGISTER_RDBAL,
+            REGISTER_RDBAH,
+            REGISTER_RDLEN,
+            REGISTER_RDH,
+            REGISTER_RDT,
+            REGISTER_TDBAL,
+            REGISTER_TDBAH,
+            REGISTER_TDLEN,
+            REGISTER_TDH,
+            REGISTER_TDT,
             REGISTER_RAL0,
             REGISTER_RAH0,
-        ] {
+        ];
+        for offset in registers {
             assert_eq!(offset % 4, 0, "offset {offset:#06x} is not word aligned");
-            assert!(offset < 4096, "offset {offset:#06x} is outside the mapped page");
+            assert!(offset < WINDOW, "offset {offset:#06x} is outside the mapped window");
         }
+        // No two registers may share an address.
+        for (index, offset) in registers.iter().enumerate() {
+            assert!(
+                !registers[..index].contains(offset),
+                "offset {offset:#06x} is listed twice"
+            );
+        }
+        // The ring registers are four bytes apart, in the order the device uses.
+        assert_eq!(REGISTER_TDBAH, REGISTER_TDBAL + 4);
+        assert_eq!(REGISTER_TDLEN, REGISTER_TDBAL + 8);
+        assert_eq!(REGISTER_TDT, REGISTER_TDBAL + 0x18);
+        assert_eq!(REGISTER_RDBAH, REGISTER_RDBAL + 4);
+        // The reset bit is a single bit and must not collide with anything in
+        // the low byte, which holds the control flags.
+        assert_eq!(CTRL_RESET.count_ones(), 1);
+        assert_eq!(CTRL_RESET & 0xff, 0);
         // The receive-address pair must be adjacent, high after low.
         assert_eq!(REGISTER_RAH0, REGISTER_RAL0 + 4);
         // And the status bits must be distinct.

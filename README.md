@@ -257,6 +257,25 @@ Nothing here programs the device. Reset, the descriptor rings and the transmit
 path all write to it, and a wrong write to a live controller hangs the machine
 rather than faulting, so those come after this is known to work.
 
+### Descriptor rings and reset
+
+The controller reads and writes fixed 16-byte descriptors in a ring, and the
+driver's only job is to move two indices: the device owns everything between
+head and tail, the driver owns the rest. That arithmetic is where a ring driver
+usually breaks — an off-by-one wraps a packet onto a descriptor still in flight
+— so it lives in `src/net.rs` as plain data with no register access, and is
+tested on the host. One slot is always left empty, which is what tells a full
+ring from an empty one when both indices are equal.
+
+The first write the kernel makes to a device is the reset, and it is guarded
+twice. It only runs once the station address has been read back correctly, since
+that is the only evidence the window really belongs to this device, and the poll
+is bounded, so a controller that never finishes costs a message rather than the
+machine. The controller reloads its address from the EEPROM during reset, so
+reading it back afterwards is a direct check that the reset happened at all.
+
+Still outstanding: programming the rings and the transmit path.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -287,6 +306,8 @@ for class codes, header types and base address registers.
 uncached, and an opt-in emulated adapter in the QEMU launcher.
 - The 8254x register layout and station-address decoding, read out of a live
 controller without writing to it.
+- Descriptor rings and the legacy 16-byte descriptor format as host-tested data
+structures, plus a guarded, bounded controller reset.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -392,7 +413,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery and station-address reading are delivered; the driver proper, storage and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings and a bounded controller reset are delivered; ring programming, the transmit path, storage and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

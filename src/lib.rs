@@ -6,6 +6,7 @@ pub mod acpi;
 pub mod e1000;
 pub mod memory;
 pub mod model;
+pub mod net;
 pub mod protocol;
 pub mod qwen;
 pub mod hardware;

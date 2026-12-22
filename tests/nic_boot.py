@@ -26,6 +26,8 @@ NETWORK = re.compile(
     r"mapped=(\w+)"
 )
 STATUS = re.compile(r"nic-status value=(0x[0-9a-f]+) link-up=(\w+) init-done=(\w+)")
+RESET = re.compile(r"nic-reset cleared=(\w+) polls=(\d+)")
+AFTER = re.compile(r"nic-mac-after-reset address=([0-9a-f:]{17}) valid=(\w+) same=(\w+)")
 MAC = re.compile(
     r"nic-mac address=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) valid=(\w+) local=(\w+) "
     r"registers=(0x[0-9a-f]+)/(0x[0-9a-f]+)"
@@ -66,9 +68,11 @@ def boot(nic):
 
         try:
             read_prompt(180, "boot")
-            process.stdin.write(b"pci\n")
-            process.stdin.flush()
-            read_prompt(60, "pci")
+            # The second scan, and proof the machine still runs after the reset.
+            for command in ("pci", "ticks", "infer 0 1"):
+                process.stdin.write(command.encode("ascii") + b"\n")
+                process.stdin.flush()
+                read_prompt(60, command)
             return "".join(transcript)
         finally:
             if process.poll() is None:
@@ -144,7 +148,42 @@ def main():
         if len(MAC.findall(present)) != 2 or len(set(MAC.findall(present))) != 1:
             raise AssertionError(f"e1000: the two scans disagree on the address: {present!r}")
 
+        # The reset must complete, and must be bounded if it does not.
+        reset = RESET.search(present)
+        if reset is None:
+            raise AssertionError(f"e1000: no reset report in {present!r}")
+        cleared, polls = reset.groups()
+        if cleared != "true":
+            raise AssertionError(
+                f"e1000: the controller did not finish resetting within the poll "
+                f"bound: {reset.group(0)!r}"
+            )
+        if not 1 <= int(polls) <= 10_000:
+            raise AssertionError(f"e1000: implausible poll count: {reset.group(0)!r}")
+
+        # The controller reloads its address from the EEPROM during reset, so
+        # this is a direct check that the reset really happened.
+        after = AFTER.search(present)
+        if after is None:
+            raise AssertionError(f"e1000: no post-reset address report in {present!r}")
+        after_address, after_valid, same = after.groups()
+        if after_valid != "true" or same != "true":
+            raise AssertionError(
+                f"e1000: after reset the controller reports {after_address} "
+                f"(valid={after_valid}, same={same}); the EEPROM reload is not "
+                f"behaving as expected"
+            )
+
+        # And the machine must still work with a reset controller on the bus.
+        if "OK ticks=" not in present:
+            raise AssertionError(f"e1000: the timer stopped after the reset: {present!r}")
+        if "OK class=1" not in present:
+            raise AssertionError(f"e1000: inference failed after the reset: {present!r}")
+
         results["with_nic"] = {
+            "reset_cleared": cleared == "true",
+            "reset_polls": int(polls),
+            "mac_after_reset": after_address,
             "status": value,
             "link_up": link_up == "true",
             "init_done": init_done == "true",

@@ -908,6 +908,47 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
     scan
 }
 
+/// Most times the reset poll will look before giving up.
+const RESET_POLL_LIMIT: usize = 10_000;
+/// Set once the controller has been reset, so a second scan does not repeat it.
+static mut NIC_RESET_DONE: bool = false;
+
+/// Write one 32-bit device register in a mapped window.
+///
+/// # Safety
+/// `base` must be the device's register window, mapped and uncached, and
+/// `offset` must name a register that is safe to write.
+unsafe fn write_register(base: u64, offset: u16, value: u32) {
+    core::ptr::write_volatile((base + u64::from(offset)) as *mut u32, value);
+}
+
+/// Reset the controller and wait, with a bound, for it to finish.
+///
+/// This is the first write the kernel makes to a device, so it is guarded twice:
+/// it only runs once the station address has been read back correctly, which is
+/// the only evidence the window really belongs to this device, and the poll is
+/// bounded so a controller that never finishes costs a message rather than the
+/// machine.
+fn reset_controller(uart: &mut Serial, base: u64) {
+    let control = unsafe { read_register(base,e1000::REGISTER_CTRL) };
+    unsafe { write_register(base,e1000::REGISTER_CTRL,control | e1000::CTRL_RESET) };
+    let mut polls = 0;
+    let mut cleared = false;
+    while polls < RESET_POLL_LIMIT {
+        polls += 1;
+        let value = unsafe { read_register(base,e1000::REGISTER_CTRL) };
+        if value & e1000::CTRL_RESET == 0 {
+            cleared = true;
+            break;
+        }
+    }
+    if cleared {
+        let _ = writeln!(uart,"OK nic-reset cleared=true polls={}",polls);
+    } else {
+        let _ = writeln!(uart,"ERR nic-reset cleared=false polls={} reason=timeout",polls);
+    }
+}
+
 /// Read one 32-bit device register out of a mapped window.
 ///
 /// # Safety
@@ -937,6 +978,27 @@ fn report_mac(uart: &mut Serial, vendor: u16, device: u16, base: u64) {
         status,status & e1000::STATUS_LINK_UP != 0,status & e1000::STATUS_INIT_DONE != 0);
     let _ = writeln!(uart,"OK nic-mac address={} valid={} local={} registers={:#010x}/{:#010x}",
         mac.to_text(&mut text),mac.is_valid(),mac.is_local(),low,high);
+
+    // Only a device that answered with a real station address is safe to write
+    // a control register into.
+    if !mac.is_valid() {
+        let _ = writeln!(uart,"ERR nic-reset skipped reason=no-station-address");
+        return;
+    }
+    if unsafe { NIC_RESET_DONE } {
+        return;
+    }
+    unsafe { NIC_RESET_DONE = true };
+    reset_controller(uart,base);
+
+    // The controller reloads its address from the EEPROM during reset, so
+    // reading it back is a direct check that the reset really happened.
+    let after_low = unsafe { read_register(base,e1000::REGISTER_RAL0) };
+    let after_high = unsafe { read_register(base,e1000::REGISTER_RAH0) };
+    let after = e1000::MacAddress::from_registers(after_low,after_high);
+    let mut after_text = [0u8; 17];
+    let _ = writeln!(uart,"OK nic-mac-after-reset address={} valid={} same={}",
+        after.to_text(&mut after_text),after.is_valid(),after == mac);
 }
 
 fn pci_report(uart: &mut Serial) {
