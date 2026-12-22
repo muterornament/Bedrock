@@ -20,6 +20,7 @@ mod uefi;
 use bedrock::{
     acpi,
     catalog::{self, Catalog, Entry, Kind, State},
+    arp,
     dma,
     e1000,
     net,
@@ -176,6 +177,17 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         if let Some(network) = unsafe { NIC_DEVICE } {
             if let pci::Bar::Memory { address, .. } = network.bar {
                 program_transmit(&mut uart,address);
+                if program_receive(&mut uart,address) {
+                    // Read the address once, after the reset, and use it for
+                    // both the report and the request's source field.
+                    let mac = e1000::MacAddress::from_registers(
+                        unsafe { read_register(address,e1000::REGISTER_RAL0) },
+                        unsafe { read_register(address,e1000::REGISTER_RAH0) },
+                    );
+                    let mut text = [0u8; 17];
+                    let _ = writeln!(uart,"OK nic-mac-final address={}",mac.to_text(&mut text));
+                    arp_probe(&mut uart,address,mac);
+                }
             }
         }
     }
@@ -970,6 +982,20 @@ static mut NIC_DEVICE: Option<NetworkDevice> = None;
 /// Set once the controller has been reset and its address read back, which is
 /// the only state in which programming its rings is safe.
 static mut NIC_TX_READY: bool = false;
+/// Most times the receive poll will look before giving up.
+const ARP_POLL_LIMIT: usize = 20_000;
+/// Bytes of each receive buffer.
+const RX_BUFFER_BYTES: u64 = 2048;
+/// Address this kernel claims for itself on QEMU's user-mode network.
+const GUEST_IP: [u8; 4] = [10, 0, 2, 15];
+/// The gateway that network answers for, which is the point of asking.
+const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
+/// Transmit ring the driver programmed, or 0 before it is set up.
+static mut NIC_TX_RING: u64 = 0;
+/// Next transmit slot to fill.
+static mut NIC_TX_SLOT: u32 = 1;
+/// Receive ring the driver programmed, or 0 before it is set up.
+static mut NIC_RX_RING: u64 = 0;
 /// Most times the transmit poll will look before giving up.
 const TX_POLL_LIMIT: usize = 100_000;
 /// Bytes of descriptor ring the driver allocates: one page holds it twice over.
@@ -1017,6 +1043,130 @@ fn reset_controller(uart: &mut Serial, base: u64) {
     } else {
         let _ = writeln!(uart,"ERR nic-reset cleared=false polls={} reason=timeout",polls);
     }
+}
+
+/// Program the receive ring and enable the receiver.
+///
+/// Every descriptor gets a buffer of its own from the contiguous pool, because
+/// the controller writes into them by physical address. All but the last slot
+/// are handed over by pointing the tail one past the last usable descriptor,
+/// which is how the device is told where the ring ends.
+fn program_receive(uart: &mut Serial, base: u64) -> bool {
+    let pool = unsafe { &mut *ptr::addr_of_mut!(DMA_POOL) };
+    let ring_bytes = (net::RX_DESCRIPTORS * net::DESCRIPTOR_BYTES) as u64;
+    let Some(ring) = pool.allocate(ring_bytes,16) else {
+        let _ = writeln!(uart,"ERR nic-rx ring-unavailable");
+        return false;
+    };
+    unsafe { ptr::write_bytes(ring as *mut u8,0,ring_bytes as usize) };
+    for index in 0..net::RX_DESCRIPTORS {
+        let Some(buffer) = pool.allocate(RX_BUFFER_BYTES,16) else {
+            let _ = writeln!(uart,"ERR nic-rx buffer-unavailable index={}",index);
+            return false;
+        };
+        let descriptor = net::Descriptor::receive(buffer,RX_BUFFER_BYTES as u16);
+        unsafe {
+            ptr::write_volatile((ring + (index * net::DESCRIPTOR_BYTES) as u64) as *mut net::Descriptor,descriptor);
+        }
+    }
+    unsafe {
+        write_register(base,e1000::REGISTER_RDBAL,ring as u32);
+        write_register(base,e1000::REGISTER_RDBAH,(ring >> 32) as u32);
+        write_register(base,e1000::REGISTER_RDLEN,ring_bytes as u32);
+        write_register(base,e1000::REGISTER_RDH,0);
+        write_register(base,e1000::REGISTER_RDT,(net::RX_DESCRIPTORS - 1) as u32);
+        write_register(base,e1000::REGISTER_RCTL,
+            e1000::RCTL_EN | e1000::RCTL_BAM | e1000::RCTL_SECRC);
+        NIC_RX_RING = ring;
+    }
+    let _ = writeln!(uart,"OK nic-rx ring={:#x} descriptors={} buffer_bytes={} enabled=true",
+        ring,net::RX_DESCRIPTORS,RX_BUFFER_BYTES);
+    true
+}
+
+/// Copy one frame into the contiguous pool and hand it to the controller.
+fn send_frame(base: u64, frame: &[u8]) -> Option<u64> {
+    let ring = unsafe { NIC_TX_RING };
+    if ring == 0 || frame.is_empty() || frame.len() > RX_BUFFER_BYTES as usize {
+        return None;
+    }
+    let pool = unsafe { &mut *ptr::addr_of_mut!(DMA_POOL) };
+    let buffer = pool.allocate(RX_BUFFER_BYTES,16)?;
+    unsafe {
+        ptr::write_bytes(buffer as *mut u8,0,frame.len());
+        ptr::copy_nonoverlapping(frame.as_ptr(),buffer as *mut u8,frame.len());
+    }
+    let slot = (unsafe { NIC_TX_SLOT } as usize) % net::TX_DESCRIPTORS;
+    let descriptor = net::Descriptor::transmit(buffer,frame.len() as u16);
+    unsafe {
+        ptr::write_volatile((ring + (slot * net::DESCRIPTOR_BYTES) as u64) as *mut net::Descriptor,descriptor);
+        NIC_TX_SLOT = ((slot + 1) % net::TX_DESCRIPTORS) as u32;
+        // The doorbell: everything up to this index is now the device's.
+        write_register(base,e1000::REGISTER_TDT,NIC_TX_SLOT);
+    }
+    Some(buffer)
+}
+
+/// Take the first descriptor the controller has filled, if any.
+fn receive_frame(base: u64) -> Option<(usize, u64, u16)> {
+    let ring = unsafe { NIC_RX_RING };
+    if ring == 0 {
+        return None;
+    }
+    let start = unsafe { read_register(base,e1000::REGISTER_RDH) } as usize % net::RX_DESCRIPTORS;
+    for step in 0..net::RX_DESCRIPTORS {
+        let index = (start + step) % net::RX_DESCRIPTORS;
+        let descriptor = unsafe {
+            ptr::read_volatile((ring + (index * net::DESCRIPTOR_BYTES) as u64) as *const net::Descriptor)
+        };
+        if descriptor.done() {
+            let length = descriptor.length.min(RX_BUFFER_BYTES as u16);
+            return Some((index,descriptor.address,length));
+        }
+    }
+    None
+}
+
+/// Ask the gateway for its hardware address and wait, with a bound, for a reply.
+///
+/// This is the first thing in the kernel that depends on another machine
+/// answering. A transmitted frame that goes nowhere is invisible, but a reply
+/// that arrives is proof the whole path works: both rings, both directions of
+/// DMA, and the framing.
+fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) {
+    let mut frame = [0u8; arp::FRAME_BYTES];
+    let Some(length) = arp::build_request(&mut frame,mac.0,GUEST_IP,GATEWAY_IP) else {
+        let _ = writeln!(uart,"ERR arp-build failed");
+        return;
+    };
+    if send_frame(base,&frame[..length]).is_none() {
+        let _ = writeln!(uart,"ERR arp-send unavailable");
+        return;
+    }
+    let _ = writeln!(uart,"OK arp-request target={}.{}.{}.{} source={}.{}.{}.{}",
+        GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
+        GUEST_IP[0],GUEST_IP[1],GUEST_IP[2],GUEST_IP[3]);
+
+    let mut polls = 0;
+    while polls < ARP_POLL_LIMIT {
+        polls += 1;
+        let Some((index,address,length)) = receive_frame(base) else { continue };
+        // Give the descriptor straight back, so the ring does not run dry while
+        // the poll is waiting.
+        unsafe { write_register(base,e1000::REGISTER_RDT,index as u32) };
+        if length < arp::FRAME_BYTES as u16 {
+            continue;
+        }
+        let bytes = unsafe { slice::from_raw_parts(address as *const u8,length as usize) };
+        if let Some(reply) = arp::parse_reply(bytes) {
+            let mut text = [0u8; 17];
+            let _ = writeln!(uart,"OK arp-reply mac={} ip={}.{}.{}.{} polls={}",
+                e1000::MacAddress(reply.sender).to_text(&mut text),
+                reply.sender_ip[0],reply.sender_ip[1],reply.sender_ip[2],reply.sender_ip[3],polls);
+            return;
+        }
+    }
+    let _ = writeln!(uart,"ERR arp-timeout polls={}",polls);
 }
 
 /// Read one 32-bit device register out of a mapped window.
@@ -1120,6 +1270,14 @@ fn program_transmit(uart: &mut Serial, base: u64) {
             e1000::TCTL_EN | e1000::TCTL_PSP | e1000::TCTL_CT_ETHERNET | e1000::TCTL_COLD_FULL);
         // The doorbell: one descriptor, so tail moves to slot one.
         write_register(base,e1000::REGISTER_TDT,1);
+    }
+
+    unsafe {
+        NIC_TX_RING = ring;
+        NIC_TX_SLOT = 1;
+        // Bring the link up; the datasheet wants this before frames are queued.
+        let control = read_register(base,e1000::REGISTER_CTRL);
+        write_register(base,e1000::REGISTER_CTRL,control | e1000::CTRL_SET_LINK_UP);
     }
 
     let mut polls = 0;

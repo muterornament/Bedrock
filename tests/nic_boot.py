@@ -31,6 +31,9 @@ TX = re.compile(
     r"nic-tx ring=(0x[0-9a-f]+) buffer=(0x[0-9a-f]+) bytes=(\d+) done=(\w+) "
     r"error=(\w+) polls=(\d+) head=(\d+) tail=(\d+)"
 )
+ARP = re.compile(
+    r"arp-reply mac=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) ip=(\d+)\.(\d+)\.(\d+)\.(\d+) polls=(\d+)"
+)
 AFTER = re.compile(r"nic-mac-after-reset address=([0-9a-f:]{17}) valid=(\w+) same=(\w+)")
 MAC = re.compile(
     r"nic-mac address=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) valid=(\w+) local=(\w+) "
@@ -202,6 +205,30 @@ def main():
                 f"e1000: the descriptor completed but the ring head did not move: {transmit.group(0)!r}"
             )
 
+        # The receive ring must be programmed before anything can arrive.
+        if "OK nic-rx ring=0x" not in present or "enabled=true" not in present:
+            raise AssertionError(f"e1000: the receive ring was not enabled: {present!r}")
+        if "OK arp-request target=10.0.2.2" not in present:
+            raise AssertionError(f"e1000: no ARP request was sent: {present!r}")
+
+        # The round trip: a peer the kernel does not control has to answer.
+        reply = ARP.search(present)
+        if reply is None:
+            if "ERR arp-timeout" in present:
+                raise AssertionError(
+                    "e1000: the ARP request went unanswered -- the receive path, the "
+                    "receive ring or the framing is wrong (transmit alone is proven "
+                    "by the descriptor check above)"
+                )
+            raise AssertionError(f"e1000: no ARP outcome reported: {present!r}")
+        mac_text, a, b, c, d, polls = reply.groups()
+        if (int(a), int(b), int(c), int(d)) != (10, 0, 2, 2):
+            raise AssertionError(f"e1000: the reply came from the wrong host: {reply.group(0)!r}")
+        if mac_text in ("ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"):
+            raise AssertionError(f"e1000: implausible peer address: {reply.group(0)!r}")
+        if int(polls) < 1:
+            raise AssertionError(f"e1000: implausible poll count: {reply.group(0)!r}")
+
         # And the machine must still work with a reset controller on the bus.
         if "OK ticks=" not in present:
             raise AssertionError(f"e1000: the timer stopped after the reset: {present!r}")
@@ -212,6 +239,11 @@ def main():
             "reset_cleared": cleared == "true",
             "reset_polls": int(polls),
             "mac_after_reset": after_address,
+            "arp": {
+                "peer": mac_text,
+                "ip": f"{a}.{b}.{c}.{d}",
+                "polls": int(polls),
+            },
             "transmit": {
                 "ring": ring,
                 "buffer": buffer,
@@ -246,6 +278,8 @@ def main():
             raise AssertionError(f"none: expected the kernel to report no NIC: {absent!r}")
         if NETWORK.search(absent) is not None:
             raise AssertionError(f"none: a NIC was reported on a machine without one: {absent!r}")
+        if ARP.search(absent) is not None or "OK arp-request" in absent:
+            raise AssertionError(f"none: ARP ran with no NIC present: {absent!r}")
         if TX.search(absent) is not None:
             raise AssertionError(f"none: a frame was transmitted with no NIC present: {absent!r}")
         if MAC.search(absent) is not None:

@@ -324,6 +324,28 @@ pci
 
 Still outstanding: the receive path and the TCP/IP transport.
 
+### Receive, and the first round trip
+
+The receive ring is programmed the same way as the transmit ring — a
+contiguous descriptor array from the pool, one buffer per descriptor, base and
+length registers, and a tail register pointing one past the last usable slot.
+
+The interesting part is what it lets the kernel do. A transmitted frame that
+goes nowhere is invisible, so transmit alone can only be checked against the
+controller's own accounting. An ARP request is different: QEMU's user-mode
+network answers one for its gateway at `10.0.2.2`, so sending a request and
+receiving a reply exercises the whole path — both rings, both directions of DMA
+and the framing — against a peer nobody here wrote.
+
+Both directions of the ARP layout are pure functions over a byte slice, so
+they are tested on the host: the request is laid out field by field, and the
+parser rejects a frame that is short, is not ARP, is not Ethernet and IPv4, has
+the wrong address lengths, or is a request rather than a reply.
+
+```text
+pci
+```
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -360,6 +382,8 @@ structures, plus a guarded, bounded controller reset.
 descriptor rings are guaranteed physically contiguous.
 - A programmed transmit ring and a bounded, verifiable single-frame transmit,
 confirmed by the controller's done bit and ring head.
+- A programmed receive ring, and an ARP request/reply round trip against QEMU's
+emulated gateway — the first check that does not rely on our own accounting.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -465,7 +489,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool and a verified single-frame transmit are delivered; the receive path, the network stack and storage remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit and a working receive path with an ARP round trip are delivered; the IP stack and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

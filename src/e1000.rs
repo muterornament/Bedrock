@@ -30,6 +30,13 @@ pub const TCTL_CT_ETHERNET: u32 = 0x10 << 4;
 pub const TCTL_COLD_FULL: u32 = 0x40 << 12;
 /// Inter-packet gap for a 1000 Mbit link: the value the datasheet gives.
 pub const TIPG_DEFAULT: u32 = 0x0060_200a;
+/// Receive enable in the receive control register.
+pub const RCTL_EN: u32 = 1 << 1;
+/// Accept broadcast frames.
+pub const RCTL_BAM: u32 = 1 << 15;
+/// Strip the trailing CRC before the frame reaches memory.
+pub const RCTL_SECRC: u32 = 1 << 26;
+
 /// Set link up in the control register.
 pub const CTRL_SET_LINK_UP: u32 = 1 << 6;
 
@@ -235,6 +242,24 @@ mod tests {
         assert_eq!((TIPG_DEFAULT >> 20) & 0x3ff, 6);
         assert_ne!(CTRL_SET_LINK_UP & CTRL_RESET, 0, "both live in CTRL");
         assert_eq!(CTRL_SET_LINK_UP, 0x40);
+    }
+
+    #[test]
+    fn receive_control_bits_are_single_and_distinct() {
+        let _lock = crate::test_lock::acquire();
+        assert_eq!(RCTL_EN, 0x2);
+        assert_eq!(RCTL_BAM, 0x8000);
+        assert_eq!(RCTL_SECRC, 0x400_0000);
+        for bit in [RCTL_EN, RCTL_BAM, RCTL_SECRC] {
+            assert_eq!(bit.count_ones(), 1);
+        }
+        let control = RCTL_EN | RCTL_BAM | RCTL_SECRC;
+        assert_eq!(control & RCTL_EN, RCTL_EN);
+        assert_eq!(control & RCTL_BAM, RCTL_BAM);
+        assert_eq!(control & RCTL_SECRC, RCTL_SECRC);
+        // Receive enable and transmit enable are different registers, so the
+        // same bit position in each is expected and must not be confused.
+        assert_eq!(RCTL_EN, TCTL_EN);
     }
 
     #[test]
