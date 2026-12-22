@@ -215,6 +215,31 @@ that a second scan from the prompt produces exactly the same device list.
 
 Still outstanding for Stage 3: the NIC driver and the TCP/IP transport.
 
+## Network controller
+
+Finding a NIC is a class-code search: base class `0x02`, subclass `0x00` for
+Ethernet. The first one the scan finds has its first base address register read
+and its register window mapped uncached, which is the last thing that can be
+done without writing to the device. Nothing here writes configuration space:
+sizing a base address register means writing all ones to a live device, and that
+is not worth doing until there is something to claim.
+
+`scripts/run.sh` takes `BEDROCK_NIC=e1000` or `virtio` to add an emulated
+adapter. The default is still `-net none`, so every other test boots exactly the
+machine it always has.
+
+```text
+pci
+```
+
+`tests/nic_boot.py` boots twice: once with an e1000, where the kernel must find
+it by class code, report a plausible vendor, and map a non-zero register window
+uncached; and once with no NIC at all, where the kernel must say
+`pci-network absent` rather than inventing a device or faulting on a read of
+nothing.
+
+Still outstanding for Stage 3: the driver itself and the TCP/IP transport.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -241,6 +266,8 @@ XSDT/RSDT walk, and MADT and MCFG parsers.
 the framebuffer — with the translations flushed afterwards.
 - Native PCIe configuration-space access through the MCFG window, with decoding
 for class codes, header types and base address registers.
+- Network-controller discovery by class code, with its register window mapped
+uncached, and an opt-in emulated adapter in the QEMU launcher.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -346,7 +373,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping and native PCIe configuration access are delivered; storage, the NIC and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access and NIC discovery with its window mapped are delivered; the driver, storage and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

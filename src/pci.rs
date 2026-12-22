@@ -24,6 +24,18 @@ pub const BUS_BYTES: u64 = 1024 * 1024;
 /// Vendor ID of an empty slot, and the one some bridges return.
 pub const NO_VENDOR: u16 = 0xffff;
 
+/// Base class of a mass-storage controller.
+pub const CLASS_STORAGE: u8 = 0x01;
+/// Base class of a network controller.
+pub const CLASS_NETWORK: u8 = 0x02;
+/// Base class of a display controller.
+pub const CLASS_DISPLAY: u8 = 0x03;
+/// Subclass of an Ethernet controller under the network base class.
+pub const SUBCLASS_ETHERNET: u8 = 0x00;
+/// Programming interface of a controller that speaks the 8254x register layout,
+/// which is what most emulated NICs present.
+pub const INTERFACE_8254X: u8 = 0x00;
+
 /// One function's position on the bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Address {
@@ -97,6 +109,16 @@ pub fn class(word: u32) -> Class {
         subclass: ((word >> 16) & 0xff) as u8,
         base: ((word >> 24) & 0xff) as u8,
     }
+}
+
+/// A network controller of any subclass.
+pub fn is_network(decoded: Class) -> bool {
+    decoded.base == CLASS_NETWORK
+}
+
+/// An Ethernet controller, which is the only network class this kernel drives.
+pub fn is_ethernet(decoded: Class) -> bool {
+    decoded.base == CLASS_NETWORK && decoded.subclass == SUBCLASS_ETHERNET
 }
 
 /// Header type without the multi-function flag.
@@ -272,6 +294,28 @@ mod tests {
         assert_eq!(capability_pointer(0x0000_4000), Some(0x40));
         assert_eq!(capability_pointer(0x0000_4500), Some(0x44), "aligned down");
         assert_eq!(capability_pointer(0x0000_ff00), Some(0xfc));
+    }
+
+    #[test]
+    fn class_predicates_separate_network_from_everything_else() {
+        let _lock = crate::test_lock::acquire();
+        let ethernet = class(0x0200_0000);
+        assert!(is_network(ethernet));
+        assert!(is_ethernet(ethernet));
+        // A network controller that is not Ethernet still counts as network.
+        let other = class(0x0280_0000);
+        assert!(is_network(other));
+        assert!(!is_ethernet(other));
+        // Neighbouring base classes must not be mistaken for network.
+        for base in [0x00u32, 0x01, 0x03, 0x04, 0x06, 0x0c] {
+            let decoded = class(base << 24);
+            assert!(!is_network(decoded), "base {base:#04x}");
+            assert!(!is_ethernet(decoded), "base {base:#04x}");
+        }
+        assert_eq!(CLASS_NETWORK, 0x02);
+        assert_eq!(SUBCLASS_ETHERNET, 0x00);
+        assert_ne!(CLASS_STORAGE, CLASS_NETWORK);
+        assert_ne!(CLASS_DISPLAY, CLASS_NETWORK);
     }
 
     #[test]

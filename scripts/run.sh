@@ -89,7 +89,16 @@ if [[ "${BEDROCK_TEST_HARDWARE:-0}" == 1 ]]; then
         -drive if=none,format=raw,file=target/hardware-test-nvme.img,id=testnvme
         -device nvme,drive=testnvme,serial=BEDROCKTEST01)
 fi
+# No network device unless one is asked for, so every existing test sees the
+# same machine it always has. BEDROCK_NIC=e1000 or virtio adds one.
+net_args=(-net none)
+case "${BEDROCK_NIC:-none}" in
+    none) ;;
+    e1000) net_args=(-netdev user,id=bedrocknet -device e1000,netdev=bedrocknet) ;;
+    virtio) net_args=(-netdev user,id=bedrocknet -device virtio-net-pci,netdev=bedrocknet) ;;
+    *) echo "BEDROCK_NIC must be none, e1000 or virtio." >&2; exit 2 ;;
+esac
 exec "${QEMU:-qemu-system-x86_64}" -machine q35 -m "${RAM:-256M}" \
     "${cpu_args[@]}" "${model_args[@]}" "${hardware_args[@]}" \
     "${firmware[@]}" "${disk_args[@]}" \
-    "${terminal[@]}" -net none -no-reboot
+    "${terminal[@]}" "${net_args[@]}" -no-reboot

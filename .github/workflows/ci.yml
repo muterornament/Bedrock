@@ -14,7 +14,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install firmware and emulator
@@ -91,6 +91,14 @@ jobs:
         with:
           name: bedrock-pci-results
           path: target/pci-results.json
+          if-no-files-found: ignore
+      - name: Verify a network controller is found and its registers mapped
+        run: python3 tests/nic_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-nic-results
+          path: target/nic-results.json
           if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py

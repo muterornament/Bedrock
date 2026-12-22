@@ -768,6 +768,16 @@ fn map_devices(uart: &mut Serial, pml4: u64, devices: &Devices, hw: &Inventory) 
     }
 }
 
+/// The first Ethernet controller the scan found.
+#[derive(Clone, Copy)]
+struct NetworkDevice {
+    address: pci::Address,
+    vendor: u16,
+    device: u16,
+    interface: u8,
+    bar: pci::Bar,
+}
+
 /// How much of the bus one scan covered.
 #[derive(Clone, Copy, Default)]
 struct PciScan {
@@ -775,6 +785,7 @@ struct PciScan {
     devices: usize,
     functions: usize,
     printed: usize,
+    network: Option<NetworkDevice>,
 }
 
 /// Read one 32-bit configuration register through the MCFG window.
@@ -830,6 +841,27 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
                 let class = unsafe { config_word(devices.mcfg_base,address,pci::REGISTER_CLASS) }
                     .map(pci::class).unwrap_or_default();
                 let header_word = unsafe { config_word(devices.mcfg_base,address,pci::REGISTER_HEADER) }.unwrap_or(0);
+                // Remember the first Ethernet controller and the window its
+                // first base address register points at.
+                if scan.network.is_none() && pci::is_ethernet(class) {
+                    let low = unsafe { config_word(devices.mcfg_base,address,pci::REGISTER_BAR0) }.unwrap_or(0);
+                    // A 64-bit base address keeps its upper half in the next
+                    // register, so the low word has to be decoded twice: once to
+                    // learn the width, once with the high half filled in.
+                    let high = match pci::bar(low,0) {
+                        pci::Bar::Memory { wide: true, .. } => unsafe {
+                            config_word(devices.mcfg_base,address,pci::REGISTER_BAR0 + 4)
+                        }.unwrap_or(0),
+                        _ => 0,
+                    };
+                    scan.network = Some(NetworkDevice {
+                        address,
+                        vendor: pci::vendor_id(id),
+                        device: pci::device_id(id),
+                        interface: class.interface,
+                        bar: pci::bar(low,high),
+                    });
+                }
                 if scan.printed < MAX_PCI_PRINT {
                     scan.printed += 1;
                     let _ = writeln!(uart,"OK pci-device address={:02x}:{:02x}.{} vendor={:#06x} device={:#06x} class={:02x}/{:02x} interface={:02x} header={}",
@@ -843,6 +875,32 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
     }
     let _ = writeln!(uart,"OK pci-scan buses={} start={} end={} devices={} functions={} printed={}",
         scan.buses,devices.mcfg_start_bus,devices.mcfg_end_bus,scan.devices,scan.functions,scan.printed);
+
+    // A network controller is only useful once its register window is mapped
+    // and marked uncached; until then every read of it would be a guess.
+    let Some(network) = scan.network else {
+        let _ = writeln!(uart,"OK pci-network absent");
+        return scan;
+    };
+    let (kind, bar_address) = match network.bar {
+        pci::Bar::Empty => ("empty", 0u64),
+        pci::Bar::Io { address } => ("io", u64::from(address)),
+        pci::Bar::Memory { address, .. } => ("memory", address),
+    };
+    let mut mapped = false;
+    if bar_address != 0 {
+        match unsafe { paging::map_uncached(pml4,bar_address,4096) } {
+            Ok(pages) if pages > 0 => {
+                unsafe { paging::reload(pml4) };
+                mapped = true;
+            }
+            Ok(_) => {}
+            Err(error) => { let _ = writeln!(uart,"ERR pci-network bar={:#x} {:?}",bar_address,error); }
+        }
+    }
+    let _ = writeln!(uart,"OK pci-network address={:02x}:{:02x}.{} vendor={:#06x} device={:#06x} interface={:02x} bar={} bar-address={:#x} mapped={}",
+        network.address.bus,network.address.device,network.address.function,
+        network.vendor,network.device,network.interface,kind,bar_address,mapped);
     scan
 }
 
