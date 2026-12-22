@@ -12,6 +12,7 @@ pub mod heap;
 pub mod interrupts;
 pub mod page;
 pub mod paging;
+pub mod pci;
 
 pub mod catalog;
 pub mod safety;

@@ -26,6 +26,7 @@ use bedrock::{
     interrupts,
     page,
     paging,
+    pci,
     model::{Model, DEFAULT_MODEL, MAX_MODEL_BYTES},
     protocol::{decode_hex, parse, Command, MAX_LINE},
     qwen::{self, Qwen, Scratch},
@@ -149,8 +150,10 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         None => false,
     };
     let devices = report_acpi(&mut uart);
+    DEVICES = devices;
     if paging_ready {
         map_devices(&mut uart,unsafe { KERNEL_CR3 },&devices,&hw);
+        scan_pci(&mut uart,unsafe { KERNEL_CR3 },&devices);
     }
     let mut guard = Guard::new();
     let thermal = thermal_supported();
@@ -451,6 +454,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                         }
                         (Some("acpi"), None) => { report_acpi(&mut uart); }
                         (Some("mmio"), None) => mmio_report(&mut uart),
+                        (Some("pci"), None) => pci_report(&mut uart),
                         (Some("paging"), None) => paging_report(&mut uart),
                         (Some("frames"), None) => frames_report(&mut uart),
                         (Some("frames"), Some(count)) => frames_test(&mut uart,count),
@@ -680,7 +684,28 @@ struct Devices {
     io_apic: u64,
     mcfg_base: u64,
     mcfg_bytes: u64,
+    mcfg_start_bus: u8,
+    mcfg_end_bus: u8,
 }
+
+impl Devices {
+    const fn empty() -> Self {
+        Devices {
+            local_apic: 0,
+            io_apic: 0,
+            mcfg_base: 0,
+            mcfg_bytes: 0,
+            mcfg_start_bus: 0,
+            mcfg_end_bus: 0,
+        }
+    }
+}
+
+/// What the ACPI walk found, kept for the `pci` command.
+static mut DEVICES: Devices = Devices::empty();
+
+/// Most configuration-space entries one report will print.
+const MAX_PCI_PRINT: usize = 16;
 
 /// One physical window whose pages were marked uncached.
 #[derive(Clone, Copy)]
@@ -741,6 +766,93 @@ fn map_devices(uart: &mut Serial, pml4: u64, devices: &Devices, hw: &Inventory) 
         let uncached = unsafe { paging::is_uncached(pml4,window.base) };
         let _ = writeln!(uart,"OK mmio window base={:#x} bytes={} uncached={}",window.base,window.bytes,uncached);
     }
+}
+
+/// How much of the bus one scan covered.
+#[derive(Clone, Copy, Default)]
+struct PciScan {
+    buses: u16,
+    devices: usize,
+    functions: usize,
+    printed: usize,
+}
+
+/// Read one 32-bit configuration register through the MCFG window.
+///
+/// # Safety
+/// The window must be mapped and uncached, and `address` must name a real
+/// function.
+unsafe fn config_word(base: u64, address: pci::Address, register: u16) -> Option<u32> {
+    let offset = address.offset(register)?;
+    Some(core::ptr::read_volatile((base + offset) as *const u32))
+}
+
+/// Walk every bus the MCFG table describes and report what answers.
+///
+/// An absent function answers with all ones, so presence is decided by the
+/// vendor ID rather than by a read succeeding. Functions above zero are only
+/// probed when the device advertises them, which is what keeps this from being
+/// eight times more reads than it needs to be.
+fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
+    let mut scan = PciScan::default();
+    if devices.mcfg_base == 0 || devices.mcfg_bytes == 0 {
+        let _ = writeln!(uart,"ERR pci-window absent");
+        return scan;
+    }
+    if devices.mcfg_end_bus < devices.mcfg_start_bus {
+        let _ = writeln!(uart,"ERR pci-window bus-range start={} end={}",
+            devices.mcfg_start_bus,devices.mcfg_end_bus);
+        return scan;
+    }
+    // Never touch the window unless the page tables say it is there: a stray
+    // read would fault rather than report a missing device.
+    if unsafe { paging::translate(pml4,devices.mcfg_base) } == paging::Mapping::Missing {
+        let _ = writeln!(uart,"ERR pci-window unmapped base={:#x}",devices.mcfg_base);
+        return scan;
+    }
+    let _ = writeln!(uart,"OK pci-window base={:#x} bytes={} buses={}-{} uncached={}",
+        devices.mcfg_base,devices.mcfg_bytes,devices.mcfg_start_bus,devices.mcfg_end_bus,
+        unsafe { paging::is_uncached(pml4,devices.mcfg_base) });
+
+    scan.buses = u16::from(devices.mcfg_end_bus) - u16::from(devices.mcfg_start_bus) + 1;
+    for bus in devices.mcfg_start_bus..=devices.mcfg_end_bus {
+        for device in 0..pci::DEVICES {
+            let first = pci::Address::new(bus,device,0);
+            let Some(word) = (unsafe { config_word(devices.mcfg_base,first,pci::REGISTER_ID) }) else { continue };
+            if !pci::present(pci::vendor_id(word)) { continue; }
+            let header = unsafe { config_word(devices.mcfg_base,first,pci::REGISTER_HEADER) }.unwrap_or(0);
+            let functions = if pci::multifunction(header) { pci::FUNCTIONS } else { 1 };
+            for function in 0..functions {
+                let address = pci::Address::new(bus,device,function);
+                let Some(id) = (unsafe { config_word(devices.mcfg_base,address,pci::REGISTER_ID) }) else { continue };
+                if !pci::present(pci::vendor_id(id)) { continue; }
+                scan.functions += 1;
+                let class = unsafe { config_word(devices.mcfg_base,address,pci::REGISTER_CLASS) }
+                    .map(pci::class).unwrap_or_default();
+                let header_word = unsafe { config_word(devices.mcfg_base,address,pci::REGISTER_HEADER) }.unwrap_or(0);
+                if scan.printed < MAX_PCI_PRINT {
+                    scan.printed += 1;
+                    let _ = writeln!(uart,"OK pci-device address={:02x}:{:02x}.{} vendor={:#06x} device={:#06x} class={:02x}/{:02x} interface={:02x} header={}",
+                        address.bus,address.device,address.function,
+                        pci::vendor_id(id),pci::device_id(id),
+                        class.base,class.subclass,class.interface,pci::header_type(header_word));
+                }
+            }
+            scan.devices += 1;
+        }
+    }
+    let _ = writeln!(uart,"OK pci-scan buses={} start={} end={} devices={} functions={} printed={}",
+        scan.buses,devices.mcfg_start_bus,devices.mcfg_end_bus,scan.devices,scan.functions,scan.printed);
+    scan
+}
+
+fn pci_report(uart: &mut Serial) {
+    let pml4 = unsafe { KERNEL_CR3 };
+    if pml4 == 0 {
+        let _ = writeln!(uart,"ERR pci unavailable reason=no-paging");
+        return;
+    }
+    scan_pci(uart,pml4,&unsafe { DEVICES });
 }
 
 fn mmio_report(uart: &mut Serial) {
@@ -810,6 +922,8 @@ fn report_acpi(uart: &mut Serial) -> Devices {
         Some(table) => match acpi::mcfg(table) {
             Ok(mcfg) => {
                 devices.mcfg_base = mcfg.base;
+                devices.mcfg_start_bus = mcfg.start_bus;
+                devices.mcfg_end_bus = mcfg.end_bus;
                 // One megabyte of configuration space per bus.
                 devices.mcfg_bytes = (u64::from(mcfg.end_bus) - u64::from(mcfg.start_bus) + 1) * 1024 * 1024;
                 let _ = writeln!(uart,"OK acpi-mcfg base={:#x} segment={} bus={}-{} entries={}",

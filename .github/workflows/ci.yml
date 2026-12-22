@@ -84,6 +84,14 @@ jobs:
           name: bedrock-mmio-results
           path: target/mmio-results.json
           if-no-files-found: ignore
+      - name: Verify native PCIe configuration-space access
+        run: python3 tests/pci_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-pci-results
+          path: target/pci-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4

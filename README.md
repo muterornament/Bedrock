@@ -183,6 +183,38 @@ marked uncached in the live tables, that the local APIC window is among them,
 that the pass did not disturb the stack guard, and that the timer, inference
 and the heap still work afterwards.
 
+## PCIe configuration space
+
+Bedrock already listed devices through the firmware's PCI I/O protocol, but that
+path disappears with Boot Services. This is the native one: the MCFG table gives
+a memory-mapped configuration window, and every function on every bus has a
+fixed offset inside it — one megabyte per bus, 32 KiB per device, 4 KiB per
+function. Reading a vendor and device ID is a single 32-bit load from that
+window.
+
+An absent function answers with all ones rather than failing, so presence is
+decided by the vendor ID (`0xffff` and `0x0000` both mean nothing here). That is
+also why a wrong offset is so quiet: it returns `0xffff`, which looks exactly
+like an empty bus. The scan therefore probes functions above zero only when the
+device advertises them, and refuses to touch the window at all unless the page
+tables say it is mapped.
+
+The register decoding — class code, header type, base address registers and the
+capability-list pointer — is pure functions over a 32-bit word, so it is tested
+on the host. Base address registers report only the programmed address: finding
+the window size means writing all ones to a live device, which is not worth
+doing until there is something to claim.
+
+```text
+pci
+```
+
+`tests/pci_boot.py` boots the image and checks that the window is mapped
+uncached, that a host bridge answers at `00:00.0` with a real vendor ID, and
+that a second scan from the prompt produces exactly the same device list.
+
+Still outstanding for Stage 3: the NIC driver and the TCP/IP transport.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -207,6 +239,8 @@ guard page under a 32 KiB kernel stack, and a verified one-way switch onto it.
 XSDT/RSDT walk, and MADT and MCFG parsers.
 - Uncached mapping of device windows — APICs, the PCIe configuration window and
 the framebuffer — with the translations flushed afterwards.
+- Native PCIe configuration-space access through the MCFG window, with decoding
+for class codes, header types and base address registers.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -312,7 +346,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery and uncached device mapping are delivered; storage, the NIC and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping and native PCIe configuration access are delivered; storage, the NIC and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 
