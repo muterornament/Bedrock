@@ -2,6 +2,7 @@
 
 // Shared, host-testable components. The firmware binary uses exactly these
 // implementations, rather than a separate simulation of the inference engine.
+pub mod acpi;
 pub mod memory;
 pub mod model;
 pub mod protocol;

@@ -18,6 +18,7 @@ mod timer;
 mod uefi;
 
 use bedrock::{
+    acpi,
     catalog::{self, Catalog, Entry, Kind, State},
     safety::{Guard, Fault},
     memory::MemorySummary,
@@ -40,6 +41,8 @@ const MAX_REGIONS: usize = 64;
 const MAX_ALLOC_PROBE: usize = 64 * 1024;
 /// PML4 the kernel installed, or 0 if it kept the firmware tables.
 static mut KERNEL_CR3: u64 = 0;
+/// Physical address of the ACPI root pointer, captured before the handoff.
+static mut ACPI_RSDP: u64 = 0;
 
 #[no_mangle]
 pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::SystemTable) -> usize {
@@ -49,6 +52,11 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
     let hw = firmware_hw::survey(table);
     firmware_hw::summary(&mut uart,&hw);
     firmware_hw::display(&mut uart,&hw);
+    // The configuration table belongs to firmware: read it while Boot Services
+    // are still live. The ACPI tables it points at stay readable afterwards.
+    ACPI_RSDP = uefi::acpi_rsdp(table).unwrap_or(0);
+    let _ = writeln!(uart,"OK acpi-rsdp-source address={:#x} present={}",
+        ACPI_RSDP,ACPI_RSDP != 0);
     let mut catalog = match firmware_model::discover(image,table) {
         Ok(catalog) => catalog,
         Err(error) => {
@@ -140,6 +148,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Some(pml4) => { KERNEL_CR3 = pml4; true }
         None => false,
     };
+    report_acpi(&mut uart);
     let mut guard = Guard::new();
     let thermal = thermal_supported();
     if !simd_supported() { guard.latch(Fault::CpuUnsupported); }
@@ -437,6 +446,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                                 handle(&mut uart,memory,command,&mut active,&mut active_len,&mut candidate);
                             }
                         }
+                        (Some("acpi"), None) => report_acpi(&mut uart),
                         (Some("paging"), None) => paging_report(&mut uart),
                         (Some("frames"), None) => frames_report(&mut uart),
                         (Some("frames"), Some(count)) => frames_test(&mut uart,count),
@@ -657,6 +667,59 @@ fn alloc_probe(uart: &mut Serial,size: &str) {
     let after = allocator::stats();
     let _ = writeln!(uart,"OK alloc bytes={} address={:#x} verified={} allocated={}->{}->{}",
         bytes,address,verified,before.allocated,during.allocated,after.allocated);
+}
+
+/// Report the ACPI tables the firmware published.
+///
+/// The root pointer address came from the UEFI configuration table; everything
+/// else is re-read and re-validated here, because a table the firmware handed
+/// over is data, not something to trust.
+fn report_acpi(uart: &mut Serial) {
+    let address = unsafe { ACPI_RSDP };
+    let Some(root) = (unsafe { acpi::rsdp_at(address) }) else {
+        let _ = writeln!(uart,"ERR acpi-rsdp unavailable address={:#x}",address);
+        return;
+    };
+    let (root_address, wide) = root.root();
+    let _ = writeln!(uart,"OK acpi-rsdp revision={} root={:#x} wide={}",
+        root.revision,root_address,wide);
+    let Some(table) = (unsafe { acpi::table_at(root_address) }) else {
+        let _ = writeln!(uart,"ERR acpi-root unavailable address={:#x}",root_address);
+        return;
+    };
+    let mut addresses = [0u64; 32];
+    let count = match acpi::table_addresses(table,wide,&mut addresses) {
+        Ok(count) => count,
+        Err(error) => { let _ = writeln!(uart,"ERR acpi-root {:?}",error); return; }
+    };
+    let _ = writeln!(uart,"OK acpi-tables count={}",count);
+    let mut madt_address = 0u64;
+    let mut mcfg_address = 0u64;
+    for &entry in addresses[..count].iter() {
+        let Some(table) = (unsafe { acpi::table_at(entry) }) else { continue };
+        let Ok(header) = acpi::header(table) else { continue };
+        let signature = core::str::from_utf8(&header.signature).unwrap_or("????");
+        let _ = writeln!(uart,"OK acpi-table signature={} length={} revision={}",
+            signature,header.length,header.revision);
+        if &header.signature == b"APIC" { madt_address = entry; }
+        if &header.signature == b"MCFG" { mcfg_address = entry; }
+    }
+    match (madt_address != 0).then(|| unsafe { acpi::table_at(madt_address) }).flatten() {
+        Some(table) => match acpi::madt(table) {
+            Ok(madt) => { let _ = writeln!(uart,"OK acpi-madt local-apic={:#x} processors={} enabled={} io-apics={} io-apic={:#x} overrides={} legacy-8259={}",
+                madt.local_apic,madt.processors,madt.enabled,madt.io_apics,madt.io_apic_base,madt.overrides,madt.legacy_8259); }
+            Err(error) => { let _ = writeln!(uart,"ERR acpi-madt {:?}",error); }
+        },
+        None => { let _ = writeln!(uart,"ERR acpi-madt absent"); }
+    }
+    match (mcfg_address != 0).then(|| unsafe { acpi::table_at(mcfg_address) }).flatten() {
+        Some(table) => match acpi::mcfg(table) {
+            Ok(mcfg) => { let _ = writeln!(uart,"OK acpi-mcfg base={:#x} segment={} bus={}-{} entries={}",
+                mcfg.base,mcfg.segment,mcfg.start_bus,mcfg.end_bus,mcfg.entries); }
+            Err(error) => { let _ = writeln!(uart,"ERR acpi-mcfg {:?}",error); }
+        },
+        None => { let _ = writeln!(uart,"OK acpi-mcfg absent"); }
+    }
 }
 
 /// Boot state carried across the stack switch.

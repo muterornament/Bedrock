@@ -223,6 +223,50 @@ pub unsafe fn console_protocol(table: *mut SystemTable, guid: &Guid) -> Option<*
     } else { None }
 }
 
+#[repr(C)]
+struct ConfigurationEntry {
+    guid: Guid,
+    table: *mut c_void,
+}
+
+/// ACPI 2.0 root pointer, published in the UEFI configuration table.
+const ACPI2_GUID: Guid = Guid(0x8868_e871, 0xe4f1, 0x11d3, [0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81]);
+/// ACPI 1.0 root pointer, the fallback when no 2.0 entry is published.
+const ACPI1_GUID: Guid = Guid(0xeb9d_2d30, 0x2d88, 0x11d3, [0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d]);
+
+fn same_guid(left: &Guid, right: &Guid) -> bool {
+    left.0 == right.0 && left.1 == right.1 && left.2 == right.2 && left.3 == right.3
+}
+
+/// Physical address of the ACPI root pointer.
+///
+/// Valid only before ExitBootServices: the configuration table is a firmware
+/// structure, even though the ACPI tables it points at stay readable.
+pub unsafe fn acpi_rsdp(table: *mut SystemTable) -> Option<u64> {
+    if table.is_null() {
+        return None;
+    }
+    let count = (*table).configuration_table_count;
+    let entries = (*table).configuration_table as *const ConfigurationEntry;
+    if entries.is_null() || count == 0 || count > 4096 {
+        return None;
+    }
+    let mut legacy = None;
+    for index in 0..count {
+        let entry = &*entries.add(index);
+        if entry.table.is_null() {
+            continue;
+        }
+        if same_guid(&entry.guid, &ACPI2_GUID) {
+            return Some(entry.table as u64);
+        }
+        if same_guid(&entry.guid, &ACPI1_GUID) {
+            legacy = Some(entry.table as u64);
+        }
+    }
+    legacy
+}
+
 /// Obtain one protocol interface for a known handle, before boot handoff.
 pub unsafe fn handle_protocol(table: *mut SystemTable, handle: Handle, guid: &Guid) -> Option<*mut c_void> {
     if table.is_null() || (*table).boot_services.is_null() || handle.is_null() { return None; }

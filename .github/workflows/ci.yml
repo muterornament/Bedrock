@@ -68,6 +68,14 @@ jobs:
           name: bedrock-paging-results
           path: target/paging-results.json
           if-no-files-found: ignore
+      - name: Verify ACPI table discovery
+        run: python3 tests/acpi_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-acpi-results
+          path: target/acpi-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4

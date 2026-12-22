@@ -132,6 +132,34 @@ the guard is absent while the stack above it is mapped, that the timer,
 inference, allocation and fault recovery all still work on the new stack, and
 that touching the guard raises a page fault naming the guard address.
 
+## ACPI discovery
+
+The kernel reads the ACPI root pointer address out of the UEFI configuration
+table while Boot Services are still live, then walks the XSDT (or the RSDT on a
+revision 0/1 machine) and validates every table it finds. The firmware is
+trusted for that one address and for nothing else: each table's signature,
+length and checksum are re-checked before any field inside it is believed, and a
+zero length or an over-long entry is rejected instead of walking off the end.
+
+Two tables are parsed. The MADT gives the local APIC base, the processor count
+and enabled count, the I/O APICs and their interrupt source overrides — what a
+scheduler and a device driver will need to program. The MCFG gives the PCIe
+configuration window, which is how a NIC is found without going back through
+firmware services.
+
+```text
+acpi
+```
+
+`tests/acpi_boot.py` boots the image and checks the root pointer really came
+from the configuration table, that the walk finds the tables a q35 machine
+publishes, that the MADT reports a local APIC at `0xfee00000` with at least one
+processor and one I/O APIC, and that a second run of the same walk on the
+kernel's own page tables and stack produces an identical report.
+
+Still outstanding for Stage 3: MMIO mapping with cache control, the NIC driver
+and the TCP/IP transport.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -152,6 +180,8 @@ fault recovery that resumes data-level faults and halts on the rest.
 first-fit kernel heap behind a `GlobalAlloc`.
 - Kernel-owned 4-level page tables, an identity map of the low 8 GiB with a
 guard page under a 32 KiB kernel stack, and a verified one-way switch onto it.
+- ACPI discovery: RSDP through the UEFI configuration table, a validated
+XSDT/RSDT walk, and MADT and MCFG parsers.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -257,7 +287,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery is delivered; MMIO mapping, storage, the NIC and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 
