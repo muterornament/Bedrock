@@ -14,6 +14,7 @@ pub mod qwen;
 pub mod hardware;
 pub mod heap;
 pub mod interrupts;
+pub mod ipv4;
 pub mod page;
 pub mod paging;
 pub mod pci;

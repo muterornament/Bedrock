@@ -346,6 +346,25 @@ the wrong address lengths, or is a request rather than a reply.
 pci
 ```
 
+### IPv4 and an echo
+
+An ARP reply is answered by whatever hands frames over, so it proves the link
+and the rings but not much about the header. An ICMP echo is stricter: the peer
+has to parse our IPv4 header, agree its checksum is right, notice the message is
+addressed to it, and build a reply with a checksum of its own. It is the first
+thing here that a foreign implementation has to agree with.
+
+The internet checksum is the piece worth testing hardest, and it is tested
+against published vectors rather than against itself — a checksum that is wrong
+the same way in both directions passes a round trip and fails everywhere else.
+The IPv4 header and the ICMP message each carry their own, so a flipped payload
+byte breaks one and not the other, which is exactly the separation they exist to
+provide.
+
+The parser trusts nothing: a reply that is short, is not IPv4, has a header
+too small for an address, is not ICMP, has a bad header checksum, has a bad
+message checksum, or declares a length past the end of the frame is rejected.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -384,6 +403,8 @@ descriptor rings are guaranteed physically contiguous.
 confirmed by the controller's done bit and ring head.
 - A programmed receive ring, and an ARP request/reply round trip against QEMU's
 emulated gateway — the first check that does not rely on our own accounting.
+- IPv4 header construction and the internet checksum, with an ICMP echo round
+trip that a foreign IP stack has to answer correctly.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -489,7 +510,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit and a working receive path with an ARP round trip are delivered; the IP stack and storage remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, and ARP and ICMP round trips are delivered; UDP, TCP and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

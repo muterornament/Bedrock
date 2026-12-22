@@ -34,6 +34,9 @@ TX = re.compile(
 ARP = re.compile(
     r"arp-reply mac=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) ip=(\d+)\.(\d+)\.(\d+)\.(\d+) polls=(\d+)"
 )
+ICMP = re.compile(
+    r"icmp-reply from=(\d+)\.(\d+)\.(\d+)\.(\d+) sequence=(\d+) payload=(\d+) polls=(\d+)"
+)
 AFTER = re.compile(r"nic-mac-after-reset address=([0-9a-f:]{17}) valid=(\w+) same=(\w+)")
 MAC = re.compile(
     r"nic-mac address=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) valid=(\w+) local=(\w+) "
@@ -229,6 +232,27 @@ def main():
         if int(polls) < 1:
             raise AssertionError(f"e1000: implausible poll count: {reply.group(0)!r}")
 
+        # The echo has to survive a real IP stack on the other side: the peer
+        # parses our header, checks both checksums, and builds a reply.
+        if "OK icmp-request target=10.0.2.2" not in present:
+            raise AssertionError(f"e1000: no ICMP echo was sent: {present!r}")
+        echo = ICMP.search(present)
+        if echo is None:
+            if "ERR icmp-timeout" in present:
+                raise AssertionError(
+                    "e1000: the echo went unanswered -- the IPv4 header, the "
+                    "checksums or the receive path is wrong (ARP and transmit "
+                    "are proven separately above)"
+                )
+            raise AssertionError(f"e1000: no ICMP outcome reported: {present!r}")
+        a, b, c, d, sequence, payload, polls = echo.groups()
+        if (int(a), int(b), int(c), int(d)) != (10, 0, 2, 2):
+            raise AssertionError(f"e1000: the echo came from the wrong host: {echo.group(0)!r}")
+        if int(payload) != 7:
+            raise AssertionError(f"e1000: the peer echoed {payload} bytes, not 7: {echo.group(0)!r}")
+        if int(sequence) != 1:
+            raise AssertionError(f"e1000: the wrong sequence came back: {echo.group(0)!r}")
+
         # And the machine must still work with a reset controller on the bus.
         if "OK ticks=" not in present:
             raise AssertionError(f"e1000: the timer stopped after the reset: {present!r}")
@@ -239,6 +263,12 @@ def main():
             "reset_cleared": cleared == "true",
             "reset_polls": int(polls),
             "mac_after_reset": after_address,
+            "icmp": {
+                "from": f"{a}.{b}.{c}.{d}",
+                "sequence": int(sequence),
+                "payload": int(payload),
+                "polls": int(polls),
+            },
             "arp": {
                 "peer": mac_text,
                 "ip": f"{a}.{b}.{c}.{d}",
@@ -278,6 +308,8 @@ def main():
             raise AssertionError(f"none: expected the kernel to report no NIC: {absent!r}")
         if NETWORK.search(absent) is not None:
             raise AssertionError(f"none: a NIC was reported on a machine without one: {absent!r}")
+        if ICMP.search(absent) is not None or "OK icmp-request" in absent:
+            raise AssertionError(f"none: ICMP ran with no NIC present: {absent!r}")
         if ARP.search(absent) is not None or "OK arp-request" in absent:
             raise AssertionError(f"none: ARP ran with no NIC present: {absent!r}")
         if TX.search(absent) is not None:
