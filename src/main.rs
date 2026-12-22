@@ -20,6 +20,7 @@ mod uefi;
 use bedrock::{
     acpi,
     catalog::{self, Catalog, Entry, Kind, State},
+    e1000,
     safety::{Guard, Fault},
     memory::MemorySummary,
     hardware::Inventory,
@@ -901,7 +902,41 @@ fn scan_pci(uart: &mut Serial, pml4: u64, devices: &Devices) -> PciScan {
     let _ = writeln!(uart,"OK pci-network address={:02x}:{:02x}.{} vendor={:#06x} device={:#06x} interface={:02x} bar={} bar-address={:#x} mapped={}",
         network.address.bus,network.address.device,network.address.function,
         network.vendor,network.device,network.interface,kind,bar_address,mapped);
+    if mapped {
+        report_mac(uart,network.vendor,network.device,bar_address);
+    }
     scan
+}
+
+/// Read one 32-bit device register out of a mapped window.
+///
+/// # Safety
+/// `base` must be the device's register window, mapped and uncached, and
+/// `offset` must name a register the device implements.
+unsafe fn read_register(base: u64, offset: u16) -> u32 {
+    core::ptr::read_volatile((base + u64::from(offset)) as *const u32)
+}
+
+/// Read the station address out of the controller.
+///
+/// The receive-address pair is filled from the EEPROM when the controller comes
+/// out of reset, so reading it needs no writes and still proves the window
+/// points at the device: a wrong address answers with all ones, and the wrong
+/// register answers with something that is not a station address.
+fn report_mac(uart: &mut Serial, vendor: u16, device: u16, base: u64) {
+    if !e1000::is_supported(vendor,device) {
+        let _ = writeln!(uart,"OK nic-mac unsupported vendor={:#06x} device={:#06x}",vendor,device);
+        return;
+    }
+    let status = unsafe { read_register(base,e1000::REGISTER_STATUS) };
+    let low = unsafe { read_register(base,e1000::REGISTER_RAL0) };
+    let high = unsafe { read_register(base,e1000::REGISTER_RAH0) };
+    let mac = e1000::MacAddress::from_registers(low,high);
+    let mut text = [0u8; 17];
+    let _ = writeln!(uart,"OK nic-status value={:#010x} link-up={} init-done={}",
+        status,status & e1000::STATUS_LINK_UP != 0,status & e1000::STATUS_INIT_DONE != 0);
+    let _ = writeln!(uart,"OK nic-mac address={} valid={} local={} registers={:#010x}/{:#010x}",
+        mac.to_text(&mut text),mac.is_valid(),mac.is_local(),low,high);
 }
 
 fn pci_report(uart: &mut Serial) {

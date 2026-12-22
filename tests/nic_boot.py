@@ -25,6 +25,11 @@ NETWORK = re.compile(
     r"device=(0x[0-9a-f]{4}) interface=([0-9a-f]{2}) bar=(\w+) bar-address=(0x[0-9a-f]+) "
     r"mapped=(\w+)"
 )
+STATUS = re.compile(r"nic-status value=(0x[0-9a-f]+) link-up=(\w+) init-done=(\w+)")
+MAC = re.compile(
+    r"nic-mac address=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) valid=(\w+) local=(\w+) "
+    r"registers=(0x[0-9a-f]+)/(0x[0-9a-f]+)"
+)
 
 
 def boot(nic):
@@ -102,7 +107,53 @@ def main():
         reports = set(NETWORK.findall(present))
         if len(reports) != 1:
             raise AssertionError(f"e1000: the two scans disagree: {reports}")
+        # The station address must be readable, plausible, and the one QEMU
+        # programs into the first adapter.
+        status = STATUS.search(present)
+        if status is None:
+            raise AssertionError(f"e1000: no status register report in {present!r}")
+        value, link_up, init_done = status.groups()
+        if int(value, 16) == 0xFFFFFFFF:
+            raise AssertionError(
+                f"e1000: the status register reads all ones, so the window does not "
+                f"point at the device: {status.group(0)!r}"
+            )
+        if link_up not in ("true", "false") or init_done not in ("true", "false"):
+            raise AssertionError(f"e1000: malformed status flags: {status.group(0)!r}")
+
+        mac = MAC.search(present)
+        if mac is None:
+            raise AssertionError(f"e1000: no station address reported in {present!r}")
+        address, valid, local, ral, rah = mac.groups()
+        if valid != "true":
+            raise AssertionError(
+                f"e1000: the controller reported an address that is not a station "
+                f"address: {mac.group(0)!r}"
+            )
+        if not address.startswith("52:54:00"):
+            raise AssertionError(
+                f"e1000: expected QEMU's 52:54:00 prefix, read {address}: {mac.group(0)!r}"
+            )
+        if address != "52:54:00:12:34:56":
+            raise AssertionError(
+                f"e1000: read {address}, but QEMU programs 52:54:00:12:34:56 into the "
+                f"first adapter -- if QEMU changed that default this assertion needs "
+                f"updating, otherwise the register offset is wrong"
+            )
+        # Both scans must agree on the address too.
+        if len(MAC.findall(present)) != 2 or len(set(MAC.findall(present))) != 1:
+            raise AssertionError(f"e1000: the two scans disagree on the address: {present!r}")
+
         results["with_nic"] = {
+            "status": value,
+            "link_up": link_up == "true",
+            "init_done": init_done == "true",
+            "mac": address,
+            "mac_valid": valid == "true",
+            "mac_local": local == "true",
+            "registers": [ral, rah],
+        }
+        results["with_nic"].update({
             "address": f"{bus}:{device}.{function}",
             "vendor": vendor,
             "device": did,
@@ -110,7 +161,7 @@ def main():
             "bar": kind,
             "bar_address": bar,
             "mapped": mapped == "true",
-        }
+        })
 
         # ---- a machine without one ----------------------------------------
         absent = boot("none")
@@ -118,6 +169,8 @@ def main():
             raise AssertionError(f"none: expected the kernel to report no NIC: {absent!r}")
         if NETWORK.search(absent) is not None:
             raise AssertionError(f"none: a NIC was reported on a machine without one: {absent!r}")
+        if MAC.search(absent) is not None:
+            raise AssertionError(f"none: a station address was read with no NIC present: {absent!r}")
         results["without_nic"] = "absent"
 
         target = ROOT / "target"

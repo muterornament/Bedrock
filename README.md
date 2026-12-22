@@ -233,12 +233,29 @@ pci
 ```
 
 `tests/nic_boot.py` boots twice: once with an e1000, where the kernel must find
-it by class code, report a plausible vendor, and map a non-zero register window
-uncached; and once with no NIC at all, where the kernel must say
-`pci-network absent` rather than inventing a device or faulting on a read of
-nothing.
+it by class code, report a plausible vendor, map a non-zero register window
+uncached, and read back the station address QEMU programs into it; and once
+with no NIC at all, where the kernel must say `pci-network absent` rather than
+inventing a device or faulting on a read of nothing.
 
 Still outstanding for Stage 3: the driver itself and the TCP/IP transport.
+
+### Reading the station address
+
+The first thing the kernel reads out of a device is the one thing that needs no
+writes: the status register and the receive-address pair, which an 8254x-family
+controller fills from its EEPROM when it comes out of reset. That single read
+proves three things at once — the base address register points at the device,
+the window is mapped, and the register layout is the one expected. A wrong
+window answers with all ones; the wrong register answers with something that is
+not a station address.
+
+The address is checked before it is believed: an unprogrammed controller reads
+as zeros, a dead bus as ones, and a station address is always unicast.
+
+Nothing here programs the device. Reset, the descriptor rings and the transmit
+path all write to it, and a wrong write to a live controller hangs the machine
+rather than faulting, so those come after this is known to work.
 
 ## Current capabilities
 
@@ -268,6 +285,8 @@ the framebuffer — with the translations flushed afterwards.
 for class codes, header types and base address registers.
 - Network-controller discovery by class code, with its register window mapped
 uncached, and an opt-in emulated adapter in the QEMU launcher.
+- The 8254x register layout and station-address decoding, read out of a live
+controller without writing to it.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -373,7 +392,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access and NIC discovery with its window mapped are delivered; the driver, storage and the network stack remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery and station-address reading are delivered; the driver proper, storage and the network stack remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 
