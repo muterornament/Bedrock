@@ -241,9 +241,12 @@ mod tests {
     #[repr(align(4096))]
     struct Pages([u8; 16 * 4096]);
 
+    #[repr(align(4096))]
+    struct Tiny([u8; 4096]);
+
     static mut POOL: Pages = Pages([0; 16 * 4096]);
     static mut SPARE: Pages = Pages([0; 16 * 4096]);
-    static mut TINY: Pages = Pages([0u8; 4096]);
+    static mut TINY: Tiny = Tiny([0u8; 4096]);
 
     fn pool() -> u64 {
         unsafe { addr_of_mut!(POOL.0) as u64 }

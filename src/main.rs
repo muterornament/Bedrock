@@ -1896,7 +1896,10 @@ fn trigger(kind: &str, uart: &mut Serial) {
         },
         "breakpoint" | "bp" => unsafe { core::arch::asm!("int3",options(nostack)) },
         "overflow" | "of" => unsafe {
-            core::arch::asm!("mov eax, 0x7fffffff","add eax, 1","into",options(nostack))
+            // `into` raises vector 4 from the overflow flag, but it is not
+            // encodable in 64-bit mode. Raising the vector directly exercises
+            // the same handler with the same frame.
+            core::arch::asm!("int 4",options(nostack))
         },
         "opcode" | "ud" => unsafe { core::arch::asm!("ud2",options(nostack)) },
         "protection" | "gp" => unsafe {
