@@ -30,6 +30,9 @@ pub const TCTL_CT_ETHERNET: u32 = 0x10 << 4;
 pub const TCTL_COLD_FULL: u32 = 0x40 << 12;
 /// Inter-packet gap for a 1000 Mbit link: the value the datasheet gives.
 pub const TIPG_DEFAULT: u32 = 0x0060_200a;
+/// Receive control.
+pub const REGISTER_RCTL: u16 = 0x0100;
+
 /// Receive enable in the receive control register.
 pub const RCTL_EN: u32 = 1 << 1;
 /// Accept broadcast frames.
@@ -290,6 +293,7 @@ mod tests {
             REGISTER_STATUS,
             REGISTER_IMS,
             REGISTER_IMC,
+            REGISTER_RCTL,
             REGISTER_TCTL,
             REGISTER_TIPG,
             REGISTER_RDBAL,

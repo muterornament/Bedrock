@@ -100,6 +100,14 @@ jobs:
           name: bedrock-nic-results
           path: target/nic-results.json
           if-no-files-found: ignore
+      - name: Verify the TCP state machine inside the kernel
+        run: python3 tests/tcp_boot.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bedrock-tcp-results
+          path: target/tcp-results.json
+          if-no-files-found: ignore
       - name: Verify PCI inventory and firmware graphics on two virtual adapters
         run: python3 tests/hardware_boot.py
       - uses: actions/upload-artifact@v4

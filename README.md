@@ -380,6 +380,33 @@ There is deliberately no reply to wait for: the peer is a name server that would
 need an upstream this machine does not have, so a round trip here would be
 testing QEMU's DNS proxy rather than the kernel.
 
+### TCP
+
+TCP is the first layer where a mistake is not a wrong checksum but a connection
+that never opens, and two specific things cause that:
+
+- **Sequence arithmetic wraps.** Sequence numbers are 32-bit and compare modulo
+  2^32, so `a < b` is wrong across the wrap — `0xffff_fff0` comes before
+  `0x0000_0010` in a live connection. Every comparison goes through `before`,
+  which uses the RFC 1982 rule, and treats an exact half-space distance as
+  ambiguous rather than guessing.
+- **Transitions are conditional.** A SYN-ACK only completes the open if it
+  acknowledges the exact sequence number the SYN consumed. A bare ACK in that
+  state is not a slow handshake, it is a reset.
+
+The module covers an active open, both halves of a close, the case where the
+peer's FIN arrives before ours is acknowledged, and reset from any state. It
+does not model simultaneous opens, retransmission or the TIME-WAIT timer, and
+says so rather than pretending otherwise.
+
+The header layout, the checksum and the state machine are all pure, so they are
+tested on the host — and the same walk runs on every boot, driven by hand-built
+segments, so the tests and the shipped code cannot drift apart.
+
+```text
+tcp
+```
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -422,6 +449,8 @@ emulated gateway — the first check that does not rely on our own accounting.
 trip that a foreign IP stack has to answer correctly.
 - UDP datagrams with the pseudo-header checksum, validated locally against the
 same checks a receiver applies.
+- A TCP segment encoder and connection state machine with wrap-safe sequence
+arithmetic, exercised on every boot.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -527,7 +556,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, ARP and ICMP round trips, and UDP are delivered; TCP and storage remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, ARP and ICMP round trips, UDP, and a TCP state machine are delivered; live TCP and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

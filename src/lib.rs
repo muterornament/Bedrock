@@ -22,6 +22,7 @@ pub mod pci;
 
 pub mod catalog;
 pub mod safety;
+pub mod tcp;
 
 /// Serialises tests that share a static memory pool or table, because the test
 /// harness runs them on parallel threads and those statics are not synchronised.

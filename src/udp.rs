@@ -39,34 +39,13 @@ pub struct Datagram {
     pub payload_bytes: usize,
 }
 
-fn accumulate(data: &[u8], mut sum: u32) -> u32 {
-    let mut chunks = data.chunks_exact(2);
-    for chunk in &mut chunks {
-        sum += u32::from(u16::from_be_bytes([chunk[0], chunk[1]]));
-    }
-    if let [last] = chunks.remainder() {
-        sum += u32::from(u16::from_be_bytes([*last, 0]));
-    }
-    sum
-}
-
-fn fold(mut sum: u32) -> u16 {
-    while sum >> 16 != 0 {
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    !(sum as u16)
-}
-
 /// The UDP checksum, over the IPv4 pseudo-header and the whole segment.
 ///
 /// `segment` is the UDP header and payload together, with the checksum field
-/// already zeroed.
+/// already zeroed. The construction is shared with TCP and lives in `ipv4`;
+/// only the protocol number differs.
 pub fn checksum(source: [u8; 4], destination: [u8; 4], segment: &[u8]) -> u16 {
-    let mut sum = accumulate(&source, 0);
-    sum = accumulate(&destination, sum);
-    sum = accumulate(&[0, PROTOCOL_UDP], sum);
-    sum = accumulate(&(segment.len() as u16).to_be_bytes(), sum);
-    fold(accumulate(segment, sum))
+    crate::ipv4::pseudo_checksum(PROTOCOL_UDP, source, destination, segment)
 }
 
 fn put(frame: &mut [u8], offset: usize, value: &[u8]) -> Option<()> {
@@ -139,7 +118,8 @@ pub fn build(
 
 /// The IPv4 header checksum, which covers only the header.
 fn checksum_ipv4(header: &[u8]) -> u16 {
-    fold(accumulate(header, 0))
+    // The header checksum covers only the header, with no pseudo-header.
+    crate::ipv4::checksum(header)
 }
 
 /// Read a datagram, checking the IPv4 header, both checksums and the lengths.

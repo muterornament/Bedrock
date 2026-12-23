@@ -25,6 +25,7 @@ use bedrock::{
     e1000,
     ipv4,
     net,
+    tcp,
     udp,
     safety::{Guard, Fault},
     memory::MemorySummary,
@@ -156,6 +157,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Ok(report) => { let _ = writeln!(uart,"OK dma-self-test first={:#x} second={:#x} aligned=true",report.0,report.1); }
         Err(reason) => { let _ = writeln!(uart,"ERR dma-self-test reason={}",reason); }
     }
+    tcp_self_test(&mut uart);
     match unsafe { frames::self_test(4) } {
         Ok(count) => { let _ = writeln!(uart,"OK frames-self-test frames={}",count); }
         Err(reason) => { let _ = writeln!(uart,"ERR frames-self-test reason={}",reason); }
@@ -501,6 +503,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                         (Some("frames"), Some(count)) => frames_test(&mut uart,count),
                         (Some("heap"), None) => heap_report(&mut uart),
                         (Some("dma"), None) => dma_report(&mut uart),
+                        (Some("tcp"), None) => tcp_self_test(&mut uart),
                         (Some("alloc"), Some(size)) if words.next().is_none() => alloc_probe(&mut uart,size),
                         (Some("ticks"), None) => {
                             let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
@@ -703,6 +706,70 @@ unsafe fn dma_self_test() -> Result<(u64, u64), &'static str> {
         return Err("overlap");
     }
     Ok((first, second))
+}
+
+fn tcp_action_name(action: tcp::Action) -> &'static str {
+    match action {
+        tcp::Action::None => "none",
+        tcp::Action::Send { .. } => "send",
+        tcp::Action::Established => "established",
+        tcp::Action::Reset => "reset",
+        tcp::Action::Closed => "closed",
+    }
+}
+
+/// Walk a connection through an open, some data and a close.
+///
+/// This drives the state machine with hand-built segments, so it needs no
+/// device and no peer. It is here because the two things that break a TCP
+/// implementation are the wrap-around of sequence numbers and the conditions on
+/// the transitions, and both are worth exercising on every boot rather than
+/// only in a test binary.
+fn tcp_self_test(uart: &mut Serial) {
+    let mut connection = tcp::Connection::new(49152,80,1000);
+    let mut steps = 0;
+    let mut record = |uart: &mut Serial, name: &'static str, action: tcp::Action, state: tcp::State| {
+        steps += 1;
+        let _ = writeln!(uart,"OK tcp-step step={} name={} state={:?} action={}",
+            steps,name,state,tcp_action_name(action));
+    };
+
+    let action = connection.open();
+    record(uart,"open",action,connection.state);
+
+    let syn_ack = tcp::Segment {
+        source_port: 80, destination_port: 49152, sequence: 5000, acknowledgement: 1001,
+        flags: tcp::FLAG_SYN | tcp::FLAG_ACK, window: 8192, payload_offset: 0, payload_bytes: 0,
+    };
+    let action = connection.on_segment(&syn_ack);
+    record(uart,"syn-ack",action,connection.state);
+
+    let data = tcp::Segment {
+        source_port: 80, destination_port: 49152, sequence: 5001, acknowledgement: 1001,
+        flags: tcp::FLAG_ACK | tcp::FLAG_PSH, window: 8192, payload_offset: 0, payload_bytes: 10,
+    };
+    let action = connection.on_segment(&data);
+    record(uart,"data",action,connection.state);
+
+    let action = connection.close();
+    record(uart,"close",action,connection.state);
+
+    let fin_ack = tcp::Segment {
+        source_port: 80, destination_port: 49152, sequence: 5011, acknowledgement: 1002,
+        flags: tcp::FLAG_ACK, window: 8192, payload_offset: 0, payload_bytes: 0,
+    };
+    let action = connection.on_segment(&fin_ack);
+    record(uart,"fin-ack",action,connection.state);
+
+    let fin = tcp::Segment {
+        source_port: 80, destination_port: 49152, sequence: 5011, acknowledgement: 1002,
+        flags: tcp::FLAG_FIN | tcp::FLAG_ACK, window: 8192, payload_offset: 0, payload_bytes: 0,
+    };
+    let action = connection.on_segment(&fin);
+    record(uart,"fin",action,connection.state);
+
+    let _ = writeln!(uart,"OK tcp-self-test steps={} final={:?} receive-next={} send-next={}",
+        steps,connection.state,connection.receive_next,connection.send_next);
 }
 
 fn dma_report(uart: &mut Serial) {

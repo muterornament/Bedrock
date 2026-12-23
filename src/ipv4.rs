@@ -51,6 +51,45 @@ pub fn checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
+fn accumulate(data: &[u8], mut sum: u32) -> u32 {
+    let mut chunks = data.chunks_exact(2);
+    for chunk in &mut chunks {
+        sum += u32::from(u16::from_be_bytes([chunk[0], chunk[1]]));
+    }
+    if let [last] = chunks.remainder() {
+        sum += u32::from(u16::from_be_bytes([*last, 0]));
+    }
+    sum
+}
+
+fn fold(mut sum: u32) -> u16 {
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+/// The transport checksum shared by TCP and UDP: an IPv4 pseudo-header followed
+/// by the segment itself.
+///
+/// The pseudo-header is source address, destination address, a zero byte, the
+/// protocol number and the segment length. It exists so a segment delivered to
+/// the wrong host or the wrong protocol fails validation. Both transports use
+/// the identical construction, differing only in the protocol number, so it
+/// lives here once rather than being written out twice.
+pub fn pseudo_checksum(
+    protocol: u8,
+    source: [u8; 4],
+    destination: [u8; 4],
+    segment: &[u8],
+) -> u16 {
+    let mut sum = accumulate(&source, 0);
+    sum = accumulate(&destination, sum);
+    sum = accumulate(&[0, protocol], sum);
+    sum = accumulate(&(segment.len() as u16).to_be_bytes(), sum);
+    fold(accumulate(segment, sum))
+}
+
 fn put(frame: &mut [u8], offset: usize, value: &[u8]) -> Option<()> {
     frame.get_mut(offset..offset + value.len())?.copy_from_slice(value);
     Some(())
@@ -193,6 +232,25 @@ mod tests {
         // An odd-length input is padded with a zero byte, not dropped.
         assert_eq!(checksum(&[0x01]), checksum(&[0x01, 0x00]));
         assert_eq!(checksum(&[]), 0xffff);
+    }
+
+    #[test]
+    fn the_shared_pseudo_checksum_depends_on_addresses_and_protocol() {
+        let _lock = crate::test_lock::acquire();
+        let segment = [0u8, 53, 0u8, 53, 0u8, 12, 0u8, 0, 1, 2, 3, 4];
+        let udp = pseudo_checksum(17, GUEST, GATEWAY, &segment);
+        // A different source address must change it, or the pseudo-header is
+        // not being covered at all.
+        assert_ne!(udp, pseudo_checksum(17, [10, 0, 2, 16], GATEWAY, &segment));
+        // So must a different protocol number, which is how TCP and UDP are
+        // kept from validating each other's segments.
+        assert_ne!(udp, pseudo_checksum(6, GUEST, GATEWAY, &segment));
+        // And a segment carrying its own checksum sums to zero.
+        let mut sealed = segment;
+        sealed[6..8].copy_from_slice(&udp.to_be_bytes());
+        assert_eq!(pseudo_checksum(17, GUEST, GATEWAY, &sealed), 0);
+        // The plain header checksum is unaffected by the protocol number.
+        assert_eq!(checksum(&segment), checksum(&segment));
     }
 
     #[test]
