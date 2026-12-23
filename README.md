@@ -424,6 +424,26 @@ entry up refreshes it, so an address in active use never expires.
 neighbours
 ```
 
+### Frame classification
+
+Everything below the protocol parsers assumed the frame was already the right
+kind. Nothing said which kind it was: the ARP probe handed every received frame
+to the ARP parser and the echo probe handed every frame to the ICMP parser, each
+relying on the parser to reject what it did not expect. That works, but the
+kernel had no idea what was arriving, and a frame that was neither was silently
+dropped by two parsers in turn.
+
+`src/ethernet.rs` answers the question once: it validates the header, extracts
+the EtherType, and for IPv4 peeks at the protocol byte. A VLAN-tagged frame is
+reported as tagged rather than mistaken for its contents, and an IPv4 frame too
+short to hold a protocol byte is reported by its EtherType rather than guessed
+at. Frames addressed to another station are counted and skipped — a real link
+carries other hosts' traffic, so that is ordinary, not an error.
+
+```text
+packets
+```
+
 ## Verifying without a compiler
 
 `tests/check_references.py` runs before the build and does a name-resolution
@@ -483,6 +503,8 @@ same checks a receiver applies.
 arithmetic, exercised on every boot.
 - A fixed-size neighbour table mapping IPv4 addresses to hardware addresses,
 with age-based eviction and expiry.
+- Ethernet frame classification, so each protocol parser only sees frames of its
+own kind, with per-kind counters.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -588,7 +610,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, ARP and ICMP round trips, UDP, a TCP state machine and a neighbour table are delivered; live TCP and storage remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, frame classification, ARP and ICMP round trips, UDP, a TCP state machine and a neighbour table are delivered; live TCP and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

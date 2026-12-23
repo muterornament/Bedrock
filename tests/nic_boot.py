@@ -34,6 +34,9 @@ TX = re.compile(
 ARP = re.compile(
     r"arp-reply mac=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) ip=(\d+)\.(\d+)\.(\d+)\.(\d+) polls=(\d+)"
 )
+PACKETS = re.compile(
+    r"packets seen=(\d+) arp=(\d+) icmp=(\d+) udp=(\d+) tcp=(\d+) other=(\d+) foreign=(\d+)"
+)
 NEIGHBOUR = re.compile(
     r"neighbour lookup ip=(\d+)\.(\d+)\.(\d+)\.(\d+) hit=(\w+)(?: mac=([0-9a-f:]{17}))?"
 )
@@ -304,6 +307,29 @@ def main():
             raise AssertionError(f"e1000: unexpected payload length: {datagram.group(0)!r}")
         if (int(a), int(b), int(c), int(d)) != (10, 0, 2, 2):
             raise AssertionError(f"e1000: datagram addressed to the wrong host: {datagram.group(0)!r}")
+
+        # Frames must have been classified, not just handed to each parser in
+        # turn: the counters are the only evidence of what actually arrived.
+        counts = PACKETS.search(request("packets", ["OK packets seen="]))
+        if counts is None:
+            raise AssertionError("packets: unparsable report")
+        seen, arp_count, icmp_count, udp_count, tcp_count, other, foreign = (
+            int(value) for value in counts.groups()
+        )
+        if seen < 2:
+            raise AssertionError(f"packets: only {seen} frames were classified")
+        if arp_count < 1:
+            raise AssertionError(f"packets: the ARP reply was never classified: {counts.group(0)!r}")
+        if icmp_count < 1:
+            raise AssertionError(f"packets: the echo reply was never classified: {counts.group(0)!r}")
+        if arp_count + icmp_count + udp_count + tcp_count + other + foreign != seen:
+            raise AssertionError(f"packets: the counts do not add up: {counts.group(0)!r}")
+        results["packets"] = {
+            "seen": seen,
+            "arp": arp_count,
+            "icmp": icmp_count,
+            "foreign": foreign,
+        }
 
         # And the machine must still work with a reset controller on the bus.
         if "OK ticks=" not in present:

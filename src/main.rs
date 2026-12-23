@@ -23,6 +23,7 @@ use bedrock::{
     arp,
     dma,
     e1000,
+    ethernet,
     ipv4,
     neighbour,
     net,
@@ -506,6 +507,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                         (Some("dma"), None) => dma_report(&mut uart),
                         (Some("tcp"), None) => tcp_self_test(&mut uart),
                         (Some("neighbours"), None) => neighbours_report(&mut uart),
+                        (Some("packets"), None) => packets_report(&mut uart),
                         (Some("alloc"), Some(size)) if words.next().is_none() => alloc_probe(&mut uart,size),
                         (Some("ticks"), None) => {
                             let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
@@ -708,6 +710,12 @@ unsafe fn dma_self_test() -> Result<(u64, u64), &'static str> {
         return Err("overlap");
     }
     Ok((first, second))
+}
+
+fn packets_report(uart: &mut Serial) {
+    let counts = unsafe { PACKETS };
+    let _ = writeln!(uart,"OK packets seen={} arp={} icmp={} udp={} tcp={} other={} foreign={}",
+        counts.seen,counts.arp,counts.icmp,counts.udp,counts.tcp,counts.other,counts.foreign);
 }
 
 fn neighbours_report(uart: &mut Serial) {
@@ -1097,6 +1105,25 @@ const TX_BUFFER_BYTES: u64 = 2048;
 /// Length of the frame the self-test sends.
 const TX_FRAME_BYTES: u16 = 60;
 
+/// What has arrived on the wire, by kind.
+#[derive(Clone, Copy)]
+struct Packets {
+    seen: u64,
+    arp: u64,
+    icmp: u64,
+    udp: u64,
+    tcp: u64,
+    other: u64,
+    foreign: u64,
+}
+
+impl Packets {
+    const fn empty() -> Self {
+        Packets { seen: 0, arp: 0, icmp: 0, udp: 0, tcp: 0, other: 0, foreign: 0 }
+    }
+}
+
+static mut PACKETS: Packets = Packets::empty();
 /// Resolved hardware addresses, so an address is not asked for twice.
 static mut NEIGHBOURS: neighbour::Cache = neighbour::Cache::new();
 /// Contiguous memory for descriptor rings, which a device walks by physical
@@ -1213,6 +1240,29 @@ fn transmit_done(slot: usize) -> bool {
     descriptor.done()
 }
 
+/// Say what a received frame is, and count it.
+///
+/// Returns `None` for a frame that is malformed or addressed to another
+/// station. A real link carries other hosts' traffic, so that is ordinary and
+/// only counted, not reported as an error.
+fn classify_frame(bytes: &[u8], ours: [u8; 6]) -> Option<ethernet::Kind> {
+    let counts = unsafe { &mut *ptr::addr_of_mut!(PACKETS) };
+    counts.seen += 1;
+    let (header, kind) = ethernet::classify(bytes)?;
+    if !ethernet::is_for_us(&header, ours) {
+        counts.foreign += 1;
+        return None;
+    }
+    match kind {
+        ethernet::Kind::Arp => counts.arp += 1,
+        ethernet::Kind::Ipv4 { protocol: ethernet::PROTOCOL_ICMP } => counts.icmp += 1,
+        ethernet::Kind::Ipv4 { protocol: ethernet::PROTOCOL_UDP } => counts.udp += 1,
+        ethernet::Kind::Ipv4 { protocol: ethernet::PROTOCOL_TCP } => counts.tcp += 1,
+        _ => counts.other += 1,
+    }
+    Some(kind)
+}
+
 /// Take the first descriptor the controller has filled, if any.
 fn receive_frame(base: u64) -> Option<(usize, u64, u16)> {
     let ring = unsafe { NIC_RX_RING };
@@ -1277,6 +1327,9 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
             continue;
         }
         let bytes = unsafe { slice::from_raw_parts(address as *const u8,length as usize) };
+        if classify_frame(bytes,mac.0) != Some(ethernet::Kind::Arp) {
+            continue;
+        }
         if let Some(reply) = arp::parse_reply(bytes) {
             let mut text = [0u8; 17];
             let _ = writeln!(uart,"OK arp-reply mac={} ip={}.{}.{}.{} polls={}",
@@ -1331,6 +1384,11 @@ fn icmp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress, peer: e1000:
             continue;
         }
         let bytes = unsafe { slice::from_raw_parts(address as *const u8,length as usize) };
+        if classify_frame(bytes,mac.0)
+            != Some(ethernet::Kind::Ipv4 { protocol: ethernet::PROTOCOL_ICMP })
+        {
+            continue;
+        }
         let Some(echo) = ipv4::parse_echo_reply(bytes) else { continue };
         if echo.identifier != ICMP_IDENTIFIER {
             continue;

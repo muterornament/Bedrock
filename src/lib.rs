@@ -5,6 +5,7 @@
 pub mod acpi;
 pub mod arp;
 pub mod dma;
+pub mod ethernet;
 pub mod e1000;
 pub mod memory;
 pub mod model;
