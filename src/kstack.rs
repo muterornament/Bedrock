@@ -14,8 +14,20 @@ use core::ffi::c_void;
 use core::ptr;
 use bedrock::paging::PAGE_BYTES;
 
-/// Size of the kernel stack proper.
-pub const STACK_BYTES: usize = 32 * 1024;
+/// Size of the kernel stack proper: 256 KiB, with one page of guard below it.
+///
+/// This was 32 KiB, which was not enough. The request loop keeps two model
+/// buffers and a line buffer on the stack, and with the current limits those
+/// come to about 35 KiB — so the first thing the kernel did after switching
+/// onto its own stack was walk off the bottom of it. The guard page caught that
+/// exactly as intended: rather than silently overwriting whatever the linker
+/// had put next, the kernel raised a page fault and then a double fault, and
+/// the stack pointer it reported was 184 bytes into the guard.
+///
+/// The better fix is to move those buffers into BSS, where a kernel's request
+/// state belongs; a stack should not be carrying 35 KiB of model buffer. Until
+/// that happens this is sized with room to spare.
+pub const STACK_BYTES: usize = 256 * 1024;
 
 #[repr(C, align(4096))]
 struct Area {
