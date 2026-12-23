@@ -34,6 +34,9 @@ TX = re.compile(
 ARP = re.compile(
     r"arp-reply mac=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) ip=(\d+)\.(\d+)\.(\d+)\.(\d+) polls=(\d+)"
 )
+NEIGHBOUR = re.compile(
+    r"neighbour lookup ip=(\d+)\.(\d+)\.(\d+)\.(\d+) hit=(\w+)(?: mac=([0-9a-f:]{17}))?"
+)
 UDP = re.compile(
     r"udp-sent destination=(\d+)\.(\d+)\.(\d+)\.(\d+):(\d+) source-port=(\d+) "
     r"bytes=(\d+) verified=(\w+) checksum=(\w+) done=(\w+) polls=(\d+)"
@@ -212,6 +215,28 @@ def main():
                 f"e1000: the descriptor completed but the ring head did not move: {transmit.group(0)!r}"
             )
 
+        # The answer to the request must be remembered, and the table must hand
+        # it back: a driver that re-asks the link for every frame is not usable.
+        lookups = NEIGHBOUR.findall(present)
+        if not lookups:
+            raise AssertionError(f"e1000: the neighbour table was never consulted: {present!r}")
+        hits = [entry for entry in lookups if entry[4] == "true"]
+        misses = [entry for entry in lookups if entry[4] == "false"]
+        if not misses:
+            raise AssertionError(f"e1000: the table claimed a hit before anything was learned: {present!r}")
+        if not hits:
+            raise AssertionError(
+                f"e1000: the answer was never stored in the table: {present!r}"
+            )
+        if "OK neighbour inserted ip=10.0.2.2 mac=" not in present:
+            raise AssertionError(f"e1000: no insert was reported: {present!r}")
+        # And the command must show the entry.
+        table = request("neighbours", ["OK neighbours entries="])
+        if "entries=1" not in table:
+            raise AssertionError(f"neighbours: expected one entry: {table!r}")
+        if "OK neighbour ip=10.0.2.2 mac=" not in table:
+            raise AssertionError(f"neighbours: the gateway is missing from the table: {table!r}")
+
         # The receive ring must be programmed before anything can arrive.
         if "OK nic-rx ring=0x" not in present or "enabled=true" not in present:
             raise AssertionError(f"e1000: the receive ring was not enabled: {present!r}")
@@ -290,6 +315,11 @@ def main():
             "reset_cleared": cleared == "true",
             "reset_polls": int(polls),
             "mac_after_reset": after_address,
+            "neighbours": {
+                "misses": len(misses),
+                "hits": len(hits),
+                "table": "10.0.2.2",
+            },
             "udp": {
                 "destination": f"{a}.{b}.{c}.{d}:{port}",
                 "source_port": int(source_port),

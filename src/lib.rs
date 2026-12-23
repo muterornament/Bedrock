@@ -8,6 +8,7 @@ pub mod dma;
 pub mod e1000;
 pub mod memory;
 pub mod model;
+pub mod neighbour;
 pub mod net;
 pub mod protocol;
 pub mod qwen;

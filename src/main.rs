@@ -24,6 +24,7 @@ use bedrock::{
     dma,
     e1000,
     ipv4,
+    neighbour,
     net,
     tcp,
     udp,
@@ -504,6 +505,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                         (Some("heap"), None) => heap_report(&mut uart),
                         (Some("dma"), None) => dma_report(&mut uart),
                         (Some("tcp"), None) => tcp_self_test(&mut uart),
+                        (Some("neighbours"), None) => neighbours_report(&mut uart),
                         (Some("alloc"), Some(size)) if words.next().is_none() => alloc_probe(&mut uart,size),
                         (Some("ticks"), None) => {
                             let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
@@ -706,6 +708,20 @@ unsafe fn dma_self_test() -> Result<(u64, u64), &'static str> {
         return Err("overlap");
     }
     Ok((first, second))
+}
+
+fn neighbours_report(uart: &mut Serial) {
+    let cache = unsafe { &*ptr::addr_of!(NEIGHBOURS) };
+    let report = cache.report();
+    let _ = writeln!(uart,"OK neighbours entries={} inserts={} hits={} misses={} evictions={} expiries={}",
+        report.entries,report.inserts,report.hits,report.misses,report.evictions,report.expiries);
+    let mut index = 0;
+    while let Some((ip,mac,age)) = cache.get(index) {
+        let mut text = [0u8; 17];
+        let _ = writeln!(uart,"OK neighbour ip={}.{}.{}.{} mac={} age={}",
+            ip[0],ip[1],ip[2],ip[3],e1000::MacAddress(mac).to_text(&mut text),age);
+        index += 1;
+    }
 }
 
 fn tcp_action_name(action: tcp::Action) -> &'static str {
@@ -1081,6 +1097,8 @@ const TX_BUFFER_BYTES: u64 = 2048;
 /// Length of the frame the self-test sends.
 const TX_FRAME_BYTES: u16 = 60;
 
+/// Resolved hardware addresses, so an address is not asked for twice.
+static mut NEIGHBOURS: neighbour::Cache = neighbour::Cache::new();
 /// Contiguous memory for descriptor rings, which a device walks by physical
 /// address and which the frame allocator cannot promise to keep in one piece.
 static mut DMA_POOL: dma::Pool = dma::Pool::empty();
@@ -1222,6 +1240,19 @@ fn receive_frame(base: u64) -> Option<(usize, u64, u16)> {
 /// that arrives is proof the whole path works: both rings, both directions of
 /// DMA, and the framing.
 fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e1000::MacAddress> {
+    let cache = unsafe { &mut *ptr::addr_of_mut!(NEIGHBOURS) };
+    // Age once per resolve, so an entry that is never used eventually goes.
+    cache.age();
+    if let Some(found) = cache.lookup(GATEWAY_IP) {
+        let mut text = [0u8; 17];
+        let _ = writeln!(uart,"OK neighbour lookup ip={}.{}.{}.{} hit=true mac={}",
+            GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
+            e1000::MacAddress(found).to_text(&mut text));
+        return Some(e1000::MacAddress(found));
+    }
+    let _ = writeln!(uart,"OK neighbour lookup ip={}.{}.{}.{} hit=false",
+        GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3]);
+
     let mut frame = [0u8; arp::FRAME_BYTES];
     let Some(length) = arp::build_request(&mut frame,mac.0,GUEST_IP,GATEWAY_IP) else {
         let _ = writeln!(uart,"ERR arp-build failed");
@@ -1251,6 +1282,18 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
             let _ = writeln!(uart,"OK arp-reply mac={} ip={}.{}.{}.{} polls={}",
                 e1000::MacAddress(reply.sender).to_text(&mut text),
                 reply.sender_ip[0],reply.sender_ip[1],reply.sender_ip[2],reply.sender_ip[3],polls);
+            // Remember the answer, then prove the table can hand it back.
+            let cache = unsafe { &mut *ptr::addr_of_mut!(NEIGHBOURS) };
+            cache.insert(GATEWAY_IP,reply.sender);
+            let _ = writeln!(uart,"OK neighbour inserted ip={}.{}.{}.{} mac={}",
+                GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
+                e1000::MacAddress(reply.sender).to_text(&mut text));
+            if let Some(found) = cache.lookup(GATEWAY_IP) {
+                let mut again = [0u8; 17];
+                let _ = writeln!(uart,"OK neighbour lookup ip={}.{}.{}.{} hit=true mac={}",
+                    GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
+                    e1000::MacAddress(found).to_text(&mut again));
+            }
             return Some(e1000::MacAddress(reply.sender));
         }
     }

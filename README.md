@@ -407,6 +407,36 @@ segments, so the tests and the shipped code cannot drift apart.
 tcp
 ```
 
+### The neighbour table
+
+Without one, every exchange starts by asking the link who owns an address and
+then throws the answer away. The table remembers it, which is what makes the
+driver usable for more than one frame.
+
+It is deliberately fixed-size and linear: eight entries, scanned in order. A hash
+table would be faster and would need an allocator, a resize path and a worse
+worst case — at eight entries a linear scan is a handful of comparisons.
+Eviction is by age, so a table that fills up loses the entry least likely to be
+needed, and a free slot is always used before anything is evicted. Looking an
+entry up refreshes it, so an address in active use never expires.
+
+```text
+neighbours
+```
+
+## Verifying without a compiler
+
+`tests/check_references.py` runs before the build and does a name-resolution
+pass over every source file: it checks that each `module::item` reference names
+something that module actually defines, that every declared module has a file,
+and that everything `main.rs` imports from the library is a module it declared.
+
+It exists because two real compile errors in this repository were exactly that
+shape — a module calling a helper that had moved in a refactor, and a constant
+used but never defined — and both would have cost a full CI cycle to find. It
+does not type-check anything, and it says so; it catches the class of mistake a
+compiler reports first and a human reading a diff most often misses.
+
 ## Current capabilities
 
 - x86-64 UEFI boot image, built with stable Rust and no Cargo dependencies.
@@ -451,6 +481,8 @@ trip that a foreign IP stack has to answer correctly.
 same checks a receiver applies.
 - A TCP segment encoder and connection state machine with wrap-safe sequence
 arithmetic, exercised on every boot.
+- A fixed-size neighbour table mapping IPv4 addresses to hardware addresses,
+with age-based eviction and expiry.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -556,7 +588,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, ARP and ICMP round trips, UDP, and a TCP state machine are delivered; live TCP and storage remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, ARP and ICMP round trips, UDP, a TCP state machine and a neighbour table are delivered; live TCP and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 
