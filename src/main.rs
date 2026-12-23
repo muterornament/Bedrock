@@ -1296,17 +1296,32 @@ fn program_receive(uart: &mut Serial, base: u64) -> bool {
 /// Copy one frame into the contiguous pool and hand it to the controller.
 fn send_frame(base: u64, frame: &[u8]) -> Option<usize> {
     let ring = unsafe { NIC_TX_RING };
-    if ring == 0 || frame.is_empty() || frame.len() > RX_BUFFER_BYTES as usize {
+    if ring == 0 || frame.is_empty() || frame.len() > ethernet::MIN_FRAME_BYTES {
         return None;
     }
+    // Ethernet carries a 60-byte minimum once the frame check sequence is
+    // excluded, and every frame this kernel builds is shorter than that: an
+    // ARP request is 42 bytes, an echo is 49, a datagram is 47.
+    //
+    // The controller has a pad bit and it was set, but relying on it is what
+    // made the first version of this fail: the transmit descriptor completed,
+    // the frame never reached the other end, and nothing arrived to say so.
+    // Padding here means what is transmitted is exactly what was built.
+    let mut padded = [0u8; ethernet::MIN_FRAME_BYTES];
+    let bytes: &[u8] = if frame.len() < ethernet::MIN_FRAME_BYTES {
+        padded[..frame.len()].copy_from_slice(frame);
+        &padded
+    } else {
+        frame
+    };
     let pool = unsafe { &mut *ptr::addr_of_mut!(DMA_POOL) };
     let buffer = pool.allocate(RX_BUFFER_BYTES,16)?;
     unsafe {
-        ptr::write_bytes(buffer as *mut u8,0,frame.len());
-        ptr::copy_nonoverlapping(frame.as_ptr(),buffer as *mut u8,frame.len());
+        ptr::write_bytes(buffer as *mut u8,0,bytes.len());
+        ptr::copy_nonoverlapping(bytes.as_ptr(),buffer as *mut u8,bytes.len());
     }
     let slot = (unsafe { NIC_TX_SLOT } as usize) % net::TX_DESCRIPTORS;
-    let descriptor = net::Descriptor::transmit(buffer,frame.len() as u16);
+    let descriptor = net::Descriptor::transmit(buffer,bytes.len() as u16);
     unsafe {
         ptr::write_volatile((ring + (slot * net::DESCRIPTOR_BYTES) as u64) as *mut net::Descriptor,descriptor);
         NIC_TX_SLOT = ((slot + 1) % net::TX_DESCRIPTORS) as u32;
