@@ -409,7 +409,7 @@ mod tests {
         // A device pads to the Ethernet minimum; the trailing bytes are not
         // part of the message and must not be checksummed.
         let mut padded = [0xaau8; MIN_FRAME_BYTES + 32];
-        padded[..MIN_FRAME_BYTES].copy_from_slice(&reply(b""));
+        padded[..MIN_FRAME_BYTES].copy_from_slice(&reply(b"")[..MIN_FRAME_BYTES]);
         let echo = parse_echo_reply(&padded).expect("valid reply in a padded frame");
         assert_eq!(echo.source, GATEWAY);
         assert_eq!(echo.payload_bytes, 0);

@@ -482,7 +482,10 @@ mod tests {
         assert_eq!(ticks_to_millis(u64::MAX, TIMER_HZ), u64::MAX / 100);
         assert_eq!(ticks_to_millis(5, 0), 0);
         assert_eq!(pit_divisor(TIMER_HZ), Some(11932));
-        assert_eq!(pit_frequency(11932), 100);
+        // The rounded divisor is a shade long, so the rate it produces
+        // truncates to 99 Hz rather than 100. That is the real rate.
+        assert_eq!(pit_frequency(11932), 99);
+        assert_eq!(pit_divisor(99), Some(12052));
     }
 
     #[test]

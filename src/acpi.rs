@@ -574,7 +574,10 @@ mod tests {
         wrong[..4].copy_from_slice(b"FACP");
         seal(&mut wrong, length);
         assert_eq!(madt(&wrong[..length]), Err(AcpiError::Signature));
-        assert_eq!(madt(&buffer[..MADT_FIXED - 1]), Err(AcpiError::TooShort));
+        // Truncated below the fixed fields: the declared length now runs
+        // past the bytes provided, which is reported as a length problem
+        // before the size of the table is ever considered.
+        assert_eq!(madt(&buffer[..MADT_FIXED - 1]), Err(AcpiError::Length));
     }
 
     #[test]

@@ -243,7 +243,9 @@ mod tests {
         assert_eq!(TIPG_DEFAULT & 0x3ff, 10);
         assert_eq!((TIPG_DEFAULT >> 10) & 0x3ff, 8);
         assert_eq!((TIPG_DEFAULT >> 20) & 0x3ff, 6);
-        assert_ne!(CTRL_SET_LINK_UP & CTRL_RESET, 0, "both live in CTRL");
+        // They are different bits in the same register, so they must not
+        // overlap.
+        assert_eq!(CTRL_SET_LINK_UP & CTRL_RESET, 0, "distinct bits in CTRL");
         assert_eq!(CTRL_SET_LINK_UP, 0x40);
     }
 
