@@ -243,10 +243,18 @@ mod tests {
 
     static mut POOL: Pages = Pages([0; 16 * 4096]);
     static mut SPARE: Pages = Pages([0; 16 * 4096]);
-    static mut TINY: Pages = Pages([u8; 4096]);
+    static mut TINY: Pages = Pages([0u8; 4096]);
 
     fn pool() -> u64 {
-        addr_of_mut!(POOL.0) as u64
+        unsafe { addr_of_mut!(POOL.0) as u64 }
+    }
+
+    fn spare() -> u64 {
+        unsafe { addr_of_mut!(SPARE.0) as u64 }
+    }
+
+    fn tiny() -> u64 {
+        unsafe { addr_of_mut!(TINY.0) as u64 }
     }
 
     #[test]
@@ -319,7 +327,7 @@ mod tests {
         for pair in sorted.windows(2) {
             assert_ne!(pair[0], pair[1], "frame handed out twice");
         }
-        assert_eq!(allocator.allocate(), None);
+        assert_eq!(unsafe { allocator.allocate() }, None);
         assert_eq!(allocator.used(), 16);
     }
 
@@ -363,7 +371,7 @@ mod tests {
         assert_eq!(unsafe { allocator.add_region(Region::new(base + 8, 16)) }, 0);
         assert_eq!(allocator.total(), 0);
         assert_eq!(allocator.free(), 0);
-        assert_eq!(allocator.allocate(), None);
+        assert_eq!(unsafe { allocator.allocate() }, None);
         // An empty allocator rejects every release.
         assert!(!unsafe { allocator.release(base) });
     }
@@ -371,8 +379,8 @@ mod tests {
     #[test]
     fn separate_regions_share_one_list() {
         let _lock = crate::test_lock::acquire();
-        let first = addr_of_mut!(POOL.0) as u64;
-        let second = addr_of_mut!(SPARE.0) as u64;
+        let first = pool();
+        let second = spare();
         let mut allocator = FrameAllocator::empty();
         unsafe { allocator.add_region(Region::new(first, 2 * FRAME_BYTES)) };
         unsafe { allocator.add_region(Region::new(second, 3 * FRAME_BYTES)) };
@@ -381,7 +389,7 @@ mod tests {
         for slot in seen.iter_mut() {
             *slot = unsafe { allocator.allocate() }.unwrap();
         }
-        assert_eq!(allocator.allocate(), None);
+        assert_eq!(unsafe { allocator.allocate() }, None);
         // Frames from both regions were reachable.
         assert!(seen.iter().any(|&f| f < first + 2 * FRAME_BYTES));
         assert!(seen.iter().any(|&f| f >= second));
@@ -403,17 +411,17 @@ mod tests {
         for _ in 0..3 {
             assert_ne!(unsafe { allocator.allocate() }, Some(0));
         }
-        assert_eq!(allocator.allocate(), None);
+        assert_eq!(unsafe { allocator.allocate() }, None);
     }
 
     #[test]
     fn single_frame_region_is_usable() {
         let _lock = crate::test_lock::acquire();
-        let base = addr_of_mut!(TINY.0) as u64;
+        let base = tiny();
         let mut allocator = FrameAllocator::empty();
         assert_eq!(unsafe { allocator.add_region(Region::new(base, FRAME_BYTES)) }, 1);
         assert_eq!(unsafe { allocator.allocate() }, Some(base));
-        assert_eq!(allocator.allocate(), None);
+        assert_eq!(unsafe { allocator.allocate() }, None);
     }
 
     #[test]

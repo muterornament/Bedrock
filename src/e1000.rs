@@ -287,7 +287,7 @@ mod tests {
         let _lock = crate::test_lock::acquire();
         // The whole register file is 128 KiB. The window mapped for the device
         // is one 2 MiB page, so every register has to fall inside it.
-        const WINDOW: u16 = 0x2000 * 16;
+        const WINDOW: u32 = 0x2_0000;
         let registers = [
             REGISTER_CTRL,
             REGISTER_STATUS,
@@ -311,7 +311,7 @@ mod tests {
         ];
         for offset in registers {
             assert_eq!(offset % 4, 0, "offset {offset:#06x} is not word aligned");
-            assert!(offset < WINDOW, "offset {offset:#06x} is outside the mapped window");
+            assert!(u32::from(offset) < WINDOW, "offset {offset:#06x} is outside the mapped window");
         }
         // No two registers may share an address.
         for (index, offset) in registers.iter().enumerate() {

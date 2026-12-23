@@ -131,10 +131,10 @@ mod tests {
     fn a_header_is_read_field_by_field() {
         let _lock = crate::test_lock::acquire();
         let built = frame(US, PEER, ETHERTYPE_IPV4, 20);
-        let header = header(&built).expect("valid header");
-        assert_eq!(header.destination, US);
-        assert_eq!(header.source, PEER);
-        assert_eq!(header.ethertype, ETHERTYPE_IPV4);
+        let parsed = header(&built).expect("valid header");
+        assert_eq!(parsed.destination, US);
+        assert_eq!(parsed.source, PEER);
+        assert_eq!(parsed.ethertype, ETHERTYPE_IPV4);
         // The payload starts immediately after the header.
         assert_eq!(payload(&built).map(|bytes| bytes.len()), Some(64 - HEADER_BYTES));
         // A frame too short to hold a header is refused.

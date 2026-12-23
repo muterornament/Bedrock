@@ -15,7 +15,7 @@
 //!   also built without a red zone (see `.cargo/config.toml`) for the same
 //!   reason.
 
-use core::arch::asm;
+use core::arch::{asm, global_asm};
 use core::fmt::Write;
 use core::ptr;
 use bedrock::interrupts::{self, InterruptFrame, RecoveryPoint};

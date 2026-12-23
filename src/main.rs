@@ -1580,7 +1580,7 @@ fn report_mac(uart: &mut Serial, vendor: u16, device: u16, base: u64) {
     let _ = writeln!(uart,"OK nic-mac-after-reset address={} valid={} same={}",
         after.to_text(&mut after_text),after.is_valid(),after == mac);
     if after.is_valid() {
-        NIC_TX_READY = true;
+        unsafe { NIC_TX_READY = true };
     }
 }
 

@@ -89,7 +89,7 @@ pub unsafe fn init() {
         "retfq",
         "2:",
         selector = in(reg) u64::from(interrupts::KERNEL_CODE),
-        target = out(reg) u64,
+        target = out(reg) _,
     );
     // DS, ES and SS must name the new data segment; FS and GS are untouched
     // because nothing in the kernel uses them.

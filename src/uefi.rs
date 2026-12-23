@@ -100,7 +100,7 @@ pub fn conventional_regions(mut visit: impl FnMut(u64, u64)) -> Option<usize> {
     if size == 0 || size > MAP_CAPACITY || stride == 0 {
         return None;
     }
-    let buffer = ptr::addr_of!(MAP.0).cast::<u8>();
+    let buffer = unsafe { ptr::addr_of!(MAP.0).cast::<u8>() };
     let map = unsafe { slice::from_raw_parts(buffer, size) };
     for_each_conventional(map, stride, visit).ok()
 }
