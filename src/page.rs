@@ -142,6 +142,13 @@ impl FrameAllocator {
     /// The region must be conventional memory that is not in use for anything
     /// else: this writes a link word into every frame in it.
     pub unsafe fn add_region(&mut self, region: Region) -> u64 {
+        // Frame zero is the empty-list sentinel and is not memory the allocator
+        // may write to: a link word placed there faults. A region that begins
+        // at zero is refused outright rather than partly used, because the
+        // frames after it are just as suspect as the first.
+        if region.start < FRAME_BYTES {
+            return 0;
+        }
         let start = align_up(region.start, FRAME_BYTES);
         let end = align_down(region.end(), FRAME_BYTES);
         if end <= start {
@@ -150,12 +157,9 @@ impl FrameAllocator {
         let mut added = 0;
         let mut frame = start;
         while frame < end {
-            // Skip frame 0 outright: it is the sentinel for "list empty".
-            if frame != 0 {
-                write_link(frame, self.head);
-                self.head = frame;
-                added += 1;
-            }
+            write_link(frame, self.head);
+            self.head = frame;
+            added += 1;
             frame += FRAME_BYTES;
         }
         if added != 0 {
@@ -404,16 +408,16 @@ mod tests {
     }
 
     #[test]
-    fn frame_zero_is_never_handed_out() {
+    fn a_region_that_begins_at_zero_is_refused() {
         let _lock = crate::test_lock::acquire();
-        // Region starting at 0: the first frame must be skipped, because a zero
-        // link word means "end of list".
+        // Frame zero is the empty-list sentinel and is not memory the allocator
+        // may write to. Handing a region that starts there to `add_region` must
+        // not touch it: the first version of this test did exactly that and
+        // took the whole test binary down with a segmentation fault.
         let mut allocator = FrameAllocator::empty();
-        let added = unsafe { allocator.add_region(Region::new(0, 4 * FRAME_BYTES)) };
-        assert_eq!(added, 3);
-        for _ in 0..3 {
-            assert_ne!(unsafe { allocator.allocate() }, Some(0));
-        }
+        assert_eq!(unsafe { allocator.add_region(Region::new(0, 4 * FRAME_BYTES)) }, 0);
+        assert_eq!(allocator.total(), 0);
+        assert_eq!(allocator.free(), 0);
         assert_eq!(unsafe { allocator.allocate() }, None);
     }
 
