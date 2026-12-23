@@ -444,6 +444,28 @@ carries other hosts' traffic, so that is ordinary, not an error.
 packets
 ```
 
+### Endpoints
+
+Frames are classified, but nothing owns a port: a received UDP datagram is
+counted and dropped, because there is no record of anyone waiting for it.
+`src/sockets.rs` is that record — a fixed table of eight endpoints, each either
+bound to a local port or connected to one peer.
+
+The matching rule is the part worth being explicit about. A bound endpoint takes
+traffic from any peer on its port; a connected one takes traffic only from the
+peer it was connected to. **When both exist on the same port the specific one
+wins** — otherwise a connected socket would keep receiving datagrams addressed
+to somebody else, which is how a stack leaks one peer's data into another's
+buffer. The test builds the bound endpoint first, so a scan that returned the
+first match would hand the datagram to the wrong one and fail.
+
+```text
+sockets
+```
+
+The walk runs on every boot: bind, match any peer, narrow to one, match exactly,
+refuse a stranger, close.
+
 ## Verifying without a compiler
 
 `tests/check_references.py` runs before the build and does a name-resolution
@@ -505,6 +527,8 @@ arithmetic, exercised on every boot.
 with age-based eviction and expiry.
 - Ethernet frame classification, so each protocol parser only sees frames of its
 own kind, with per-kind counters.
+- A fixed endpoint table with the bound-versus-connected matching rule, so a
+received datagram can be attributed to the socket that is waiting for it.
 
 **Scope:** This is a development milestone, not yet an installable production OS
 or a general-purpose LLM hosting platform. The active model is RAM-only, the service is
@@ -610,7 +634,7 @@ calculated outputs.
 | Stage 0 | UEFI boot proof of concept (original baseline) |
 | Stage 1 | Standalone CPU inference service through serial, validated model loading, runnable tools and verification |
 | Stage 2 | Kernel-owned stack, page tables, GDT/IDT, page allocator, heap, timers, interrupt handling and fault recovery. GDT/IDT, TSS, timers, interrupts, fault recovery, the frame allocator, the heap, paging and the kernel stack are delivered; a scheduler remains |
-| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, frame classification, ARP and ICMP round trips, UDP, a TCP state machine and a neighbour table are delivered; live TCP and storage remain |
+| Stage 3 | PCI/ACPI enumeration, persistent model storage, NIC driver and native TCP/IP request transport. ACPI discovery, uncached device mapping, native PCIe configuration access, NIC discovery, station-address reading, descriptor rings, a bounded controller reset, a contiguous device pool, a verified transmit, a working receive path, frame classification, an endpoint table, ARP and ICMP round trips, UDP, a TCP state machine and a neighbour table are delivered; live TCP and storage remain |
 | Stage 4 | Tensor runtime, SIMD dispatch, larger quantized model formats, tokenizer, model memory planning, performance tests |
 | Stage 5 | Multi-core scheduling, batching, resource limits, monitoring, access controls, and hardware validation |
 

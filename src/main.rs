@@ -27,6 +27,7 @@ use bedrock::{
     ipv4,
     neighbour,
     net,
+    sockets,
     tcp,
     udp,
     safety::{Guard, Fault},
@@ -160,6 +161,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
         Err(reason) => { let _ = writeln!(uart,"ERR dma-self-test reason={}",reason); }
     }
     tcp_self_test(&mut uart);
+    sockets_self_test(&mut uart);
     match unsafe { frames::self_test(4) } {
         Ok(count) => { let _ = writeln!(uart,"OK frames-self-test frames={}",count); }
         Err(reason) => { let _ = writeln!(uart,"ERR frames-self-test reason={}",reason); }
@@ -508,6 +510,7 @@ fn server(mut uart: Serial, memory: MemorySummary, catalog: &Catalog, mut select
                         (Some("tcp"), None) => tcp_self_test(&mut uart),
                         (Some("neighbours"), None) => neighbours_report(&mut uart),
                         (Some("packets"), None) => packets_report(&mut uart),
+                        (Some("sockets"), None) => sockets_report(&mut uart),
                         (Some("alloc"), Some(size)) if words.next().is_none() => alloc_probe(&mut uart,size),
                         (Some("ticks"), None) => {
                             let _ = writeln!(uart,"OK ticks={} millis={} hz={} divisor={}",
@@ -716,6 +719,81 @@ fn packets_report(uart: &mut Serial) {
     let counts = unsafe { PACKETS };
     let _ = writeln!(uart,"OK packets seen={} arp={} icmp={} udp={} tcp={} other={} foreign={}",
         counts.seen,counts.arp,counts.icmp,counts.udp,counts.tcp,counts.other,counts.foreign);
+}
+
+/// Walk the endpoint table through bind, match, narrow, miss and close.
+///
+/// Pure logic: no device and no peer. It runs on every boot because the
+/// matching rule is the part of a stack that quietly sends one peer's data to
+/// another, and that is worth exercising every time rather than only in a test
+/// binary.
+fn socket_state_name(state: sockets::State) -> &'static str {
+    match state {
+        sockets::State::Closed => "Closed",
+        sockets::State::Bound => "Bound",
+        sockets::State::Connected => "Connected",
+    }
+}
+
+fn sockets_self_test(uart: &mut Serial) {
+    const PEER: [u8; 4] = [10, 0, 2, 2];
+    const STRANGER: [u8; 4] = [10, 0, 2, 99];
+    let table = unsafe { &mut *ptr::addr_of_mut!(ENDPOINTS) };
+    let mut steps = 0;
+
+    let Some(listening) = table.bind(53) else {
+        let _ = writeln!(uart,"ERR sockets-self-test reason=bind-refused");
+        return;
+    };
+    steps += 1;
+    let _ = writeln!(uart,"OK sockets-step step={} name=bind state={}",steps,
+        table.get(listening).map(|e| socket_state_name(e.state)).unwrap_or("Closed"));
+
+    let matched = table.dispatch(PEER,40000,53) == Some(listening);
+    steps += 1;
+    let _ = writeln!(uart,"OK sockets-step step={} name=dispatch-bound matched={}",steps,matched);
+
+    let Some(connected) = table.bind(49152) else {
+        let _ = writeln!(uart,"ERR sockets-self-test reason=second-bind-refused");
+        return;
+    };
+    table.connect(connected,PEER,53);
+    steps += 1;
+    let _ = writeln!(uart,"OK sockets-step step={} name=connect state={}",steps,
+        table.get(connected).map(|e| socket_state_name(e.state)).unwrap_or("Closed"));
+
+    let exact = table.dispatch(PEER,53,49152) == Some(connected);
+    steps += 1;
+    let _ = writeln!(uart,"OK sockets-step step={} name=dispatch-exact matched={}",steps,exact);
+
+    let refused = table.dispatch(STRANGER,53,49152).is_none();
+    steps += 1;
+    let _ = writeln!(uart,"OK sockets-step step={} name=dispatch-stranger refused={}",steps,refused);
+
+    table.close(connected);
+    steps += 1;
+    let report = table.report();
+    let _ = writeln!(uart,"OK sockets-step step={} name=close open={}",steps,report.open);
+
+    let _ = writeln!(uart,"OK sockets-self-test steps={} open={} matches={} misses={}",
+        steps,report.open,report.matches,report.misses);
+}
+
+fn sockets_report(uart: &mut Serial) {
+    let table = unsafe { &*ptr::addr_of!(ENDPOINTS) };
+    let report = table.report();
+    let _ = writeln!(uart,"OK sockets open={} bound={} connected={} binds={} matches={} misses={}",
+        report.open,report.bound,report.connected,report.binds,report.matches,report.misses);
+    let mut index = 0;
+    while index < sockets::ENDPOINTS {
+        if let Some(endpoint) = table.get(index) {
+            let _ = writeln!(uart,"OK socket index={} local-port={} remote={}.{}.{}.{}:{} state={} received={}",
+                index,endpoint.local_port,
+                endpoint.remote_ip[0],endpoint.remote_ip[1],endpoint.remote_ip[2],endpoint.remote_ip[3],
+                endpoint.remote_port,socket_state_name(endpoint.state),endpoint.received);
+        }
+        index += 1;
+    }
 }
 
 fn neighbours_report(uart: &mut Serial) {
@@ -1105,6 +1183,8 @@ const TX_BUFFER_BYTES: u64 = 2048;
 /// Length of the frame the self-test sends.
 const TX_FRAME_BYTES: u16 = 60;
 
+/// Local ports and the peers allowed to reach them.
+static mut ENDPOINTS: sockets::Table = sockets::Table::new();
 /// What has arrived on the wire, by kind.
 #[derive(Clone, Copy)]
 struct Packets {

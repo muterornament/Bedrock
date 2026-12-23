@@ -24,6 +24,7 @@ pub mod pci;
 
 pub mod catalog;
 pub mod safety;
+pub mod sockets;
 pub mod tcp;
 
 /// Serialises tests that share a static memory pool or table, because the test

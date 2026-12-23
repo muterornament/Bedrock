@@ -5,8 +5,10 @@ The unit tests drive the same transitions on the host. This boots the image and
 checks the kernel reaches the same states, which catches the case where the
 tests and the shipped code have drifted apart.
 
-Nothing here touches a device: the segments are hand-built, so the machine needs
-no network at all.
+The endpoint table is checked here too: both are pure-logic self-tests that run
+on every boot, and both are about state machines rather than devices.
+
+Nothing here touches a device, so the machine needs no network at all.
 """
 import json
 import os
@@ -20,9 +22,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT = b"bedrock> "
 STEP = re.compile(r"tcp-step step=(\d+) name=(\S+) state=(\w+) action=(\w+)")
+SOCKET = re.compile(r"sockets-step step=(\d+) name=(\S+) (\w+)=(\w+)")
+SOCKET_SUMMARY = re.compile(
+    r"sockets-self-test steps=(\d+) open=(\d+) matches=(\d+) misses=(\d+)"
+)
 SUMMARY = re.compile(
     r"tcp-self-test steps=(\d+) final=(\w+) receive-next=(\d+) send-next=(\d+)"
 )
+
+# What each socket step must produce, in order.
+SOCKET_STEPS = [
+    ("bind", "state", "Bound"),
+    ("dispatch-bound", "matched", "true"),
+    ("connect", "state", "Connected"),
+    ("dispatch-exact", "matched", "true"),
+    ("dispatch-stranger", "refused", "true"),
+    ("close", "open", "1"),
+]
 
 # What each step must produce, in order.
 EXPECTED = [
@@ -102,6 +118,40 @@ def main():
             results["final"] = final
             results["receive_next"] = int(receive_next)
             results["send_next"] = int(send_next)
+
+            # The endpoint table: matching rules, in order.
+            socket_steps = SOCKET.findall(boot)
+            if len(socket_steps) != len(SOCKET_STEPS):
+                raise AssertionError(f"boot: expected {len(SOCKET_STEPS)} socket steps, saw {socket_steps}")
+            for index, (observed, expected) in enumerate(zip(socket_steps, SOCKET_STEPS)):
+                number, name, field, value = observed
+                want_name, want_field, want_value = expected
+                if int(number) != index + 1:
+                    raise AssertionError(f"boot: socket step numbering is wrong: {observed}")
+                if (name, field, value) != (want_name, want_field, want_value):
+                    raise AssertionError(
+                        f"boot: socket step {number} produced {field}={value}, "
+                        f"expected {want_field}={want_value}"
+                    )
+
+            socket_summary = SOCKET_SUMMARY.search(boot)
+            if socket_summary is None:
+                raise AssertionError(f"boot: no socket summary in {boot!r}")
+            steps, open_count, matches, misses = (int(v) for v in socket_summary.groups())
+            if steps != len(SOCKET_STEPS):
+                raise AssertionError(f"boot: socket summary counts {steps} steps")
+            if open_count != 1:
+                raise AssertionError(f"boot: {open_count} endpoints open after the walk, expected 1")
+            if matches != 2 or misses != 1:
+                raise AssertionError(
+                    f"boot: matches={matches} misses={misses}, expected 2 and 1"
+                )
+            results["sockets"] = {
+                "steps": steps,
+                "open": open_count,
+                "matches": matches,
+                "misses": misses,
+            }
 
             # The command must reproduce the whole walk on demand.
             process.stdin.write(b"tcp\n")
