@@ -497,10 +497,19 @@ fn handle_exception(frame: &mut InterruptFrame) {
                 frame.rip, frame.rsp, repeated
             );
         } else {
+            // Report what the resume is about to use, because the failure mode
+            // of a broken longjmp is a jump to a nonsense address with no clue
+            // as to which value was wrong.
+            let saved = unsafe { (*point).rsp };
+            let return_address = if saved >= 0x1000 && saved % 8 == 0 {
+                unsafe { ptr::read_volatile(saved as *const u64) }
+            } else {
+                0
+            };
             let _ = writeln!(
                 uart,
-                "OK fault-recovered vector={} name={} action=resume",
-                frame.vector, name
+                "OK fault-recovered vector={} name={} action=resume point={:#x} saved-rsp={:#x} return={:#x}",
+                frame.vector, name, point as u64, saved, return_address
             );
             // Does not return here: it restores the recorded frame and
             // continues in the caller that armed the recovery point.
