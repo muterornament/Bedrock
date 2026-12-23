@@ -1280,8 +1280,16 @@ fn program_receive(uart: &mut Serial, base: u64) -> bool {
             e1000::RCTL_EN | e1000::RCTL_BAM | e1000::RCTL_SECRC);
         NIC_RX_RING = ring;
     }
-    let _ = writeln!(uart,"OK nic-rx ring={:#x} descriptors={} buffer_bytes={} enabled=true",
-        ring,net::RX_DESCRIPTORS,RX_BUFFER_BYTES);
+    // Read the ring registers back: a write that did not land looks exactly
+    // like a device that never received anything.
+    let rctl = unsafe { read_register(base,e1000::REGISTER_RCTL) };
+    let rdbal = unsafe { read_register(base,e1000::REGISTER_RDBAL) };
+    let rdlen = unsafe { read_register(base,e1000::REGISTER_RDLEN) };
+    let rdt = unsafe { read_register(base,e1000::REGISTER_RDT) };
+    let _ = writeln!(uart,"OK nic-rx ring={:#x} descriptors={} buffer_bytes={} enabled={}",
+        ring,net::RX_DESCRIPTORS,RX_BUFFER_BYTES,rctl & e1000::RCTL_EN != 0);
+    let _ = writeln!(uart,"OK nic-rx-check rctl={:#010x} rdbal={:#010x} expected={:#010x} rdlen={} rdt={}",
+        rctl,rdbal,ring as u32,rdlen,rdt & 0xffff);
     true
 }
 
