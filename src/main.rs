@@ -1388,10 +1388,22 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
         let _ = writeln!(uart,"ERR arp-build failed");
         return None;
     };
-    if send_frame(base,&frame[..length]).is_none() {
+    let Some(slot) = send_frame(base,&frame[..length]) else {
         let _ = writeln!(uart,"ERR arp-send unavailable");
         return None;
+    };
+    // Whether the request left is a separate question from whether an answer
+    // came back, and the two failures look identical from the outside.
+    let mut transmit_polls = 0;
+    let mut transmitted = false;
+    while transmit_polls < TX_POLL_LIMIT {
+        transmit_polls += 1;
+        if transmit_done(slot) {
+            transmitted = true;
+            break;
+        }
     }
+    let _ = writeln!(uart,"OK arp-transmit slot={} done={} polls={}",slot,transmitted,transmit_polls);
     let _ = writeln!(uart,"OK arp-request target={}.{}.{}.{} source={}.{}.{}.{}",
         GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
         GUEST_IP[0],GUEST_IP[1],GUEST_IP[2],GUEST_IP[3]);
@@ -1430,7 +1442,12 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
             return Some(e1000::MacAddress(reply.sender));
         }
     }
-    let _ = writeln!(uart,"ERR arp-timeout polls={}",polls);
+    // Nothing matched. Report whether frames arrived at all and where the
+    // receive head sits, so "nothing came back" can be told apart from
+    // "something came back and was not an ARP reply".
+    let seen = unsafe { PACKETS }.seen;
+    let rdh = unsafe { read_register(base,e1000::REGISTER_RDH) };
+    let _ = writeln!(uart,"ERR arp-timeout polls={} frames-seen={} receive-head={}",polls,seen,rdh & 0xffff);
     None
 }
 
