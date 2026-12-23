@@ -1903,9 +1903,15 @@ fn trigger(kind: &str, uart: &mut Serial) {
         },
         "opcode" | "ud" => unsafe { core::arch::asm!("ud2",options(nostack)) },
         "protection" | "gp" => unsafe {
-            // A reserved CR0 bit is rejected before the write commits, so the
-            // #GP this raises cannot leave the machine in a modified state.
-            core::arch::asm!("mov rax, 0x8000000000000000","mov cr0, rax",options(nostack))
+            // Loading a data segment with a selector past the end of the GDT
+            // raises #GP on the selector check, before anything is modified.
+            //
+            // The previous version set a reserved bit in CR0, which is the
+            // textbook way to raise #GP. It is not safe here: this emulator does
+            // not reject the reserved bit, so the write landed and CR0 became
+            // zero -- protection and paging both cleared, and the machine fell
+            // out of long mode, flooding the serial port with zeros.
+            core::arch::asm!("mov ds, ax",in("ax") 0x30u16,options(nostack))
         },
         "guard" => unsafe {
             // The guard page below the kernel stack is deliberately unmapped.
