@@ -25,6 +25,7 @@ use bedrock::{
     e1000,
     ipv4,
     net,
+    udp,
     safety::{Guard, Fault},
     memory::MemorySummary,
     hardware::Inventory,
@@ -189,6 +190,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
                     let _ = writeln!(uart,"OK nic-mac-final address={}",mac.to_text(&mut text));
                     if let Some(peer) = arp_probe(&mut uart,address,mac) {
                         icmp_probe(&mut uart,address,mac,peer);
+                        udp_probe(&mut uart,address,mac,peer);
                     }
                 }
             }
@@ -1092,7 +1094,7 @@ fn program_receive(uart: &mut Serial, base: u64) -> bool {
 }
 
 /// Copy one frame into the contiguous pool and hand it to the controller.
-fn send_frame(base: u64, frame: &[u8]) -> Option<u64> {
+fn send_frame(base: u64, frame: &[u8]) -> Option<usize> {
     let ring = unsafe { NIC_TX_RING };
     if ring == 0 || frame.is_empty() || frame.len() > RX_BUFFER_BYTES as usize {
         return None;
@@ -1111,7 +1113,19 @@ fn send_frame(base: u64, frame: &[u8]) -> Option<u64> {
         // The doorbell: everything up to this index is now the device's.
         write_register(base,e1000::REGISTER_TDT,NIC_TX_SLOT);
     }
-    Some(buffer)
+    Some(slot)
+}
+
+/// Whether the controller has finished with a given transmit slot.
+fn transmit_done(slot: usize) -> bool {
+    let ring = unsafe { NIC_TX_RING };
+    if ring == 0 {
+        return false;
+    }
+    let descriptor = unsafe {
+        ptr::read_volatile((ring + (slot * net::DESCRIPTOR_BYTES) as u64) as *const net::Descriptor)
+    };
+    descriptor.done()
 }
 
 /// Take the first descriptor the controller has filled, if any.
@@ -1217,6 +1231,54 @@ fn icmp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress, peer: e1000:
         return;
     }
     let _ = writeln!(uart,"ERR icmp-timeout polls={}",polls);
+}
+
+/// Build one datagram, check it the way a peer would, and hand it over.
+///
+/// There is no reply to wait for here: the peer this is addressed to is a name
+/// server that would need an upstream to answer, and this machine has none. So
+/// the datagram is validated locally instead — parsed back with the same checks
+/// a receiver applies, including the pseudo-header checksum, on the exact bytes
+/// about to leave — and then handed to the controller.
+fn udp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress, peer: e1000::MacAddress) {
+    const PAYLOAD: &[u8; 5] = b"hello";
+    const SOURCE_PORT: u16 = 49152;
+    const DESTINATION_PORT: u16 = 53;
+    let mut frame = [0u8; udp::MIN_FRAME_BYTES + PAYLOAD.len()];
+    let Some(length) = udp::build(
+        &mut frame,mac.0,peer.0,GUEST_IP,GATEWAY_IP,SOURCE_PORT,DESTINATION_PORT,PAYLOAD,
+    ) else {
+        let _ = writeln!(uart,"ERR udp-build failed");
+        return;
+    };
+    // Run the receiver's own validation on the bytes we are about to send.
+    let Some(parsed) = udp::parse(&frame[..length]) else {
+        let _ = writeln!(uart,"ERR udp-verify checksum");
+        return;
+    };
+    if parsed.destination_port != DESTINATION_PORT || parsed.payload_bytes != PAYLOAD.len() {
+        let _ = writeln!(uart,"ERR udp-verify fields port={} bytes={}",parsed.destination_port,parsed.payload_bytes);
+        return;
+    }
+    let Some(slot) = send_frame(base,&frame[..length]) else {
+        let _ = writeln!(uart,"ERR udp-send unavailable");
+        return;
+    };
+    let mut polls = 0;
+    let mut done = false;
+    while polls < TX_POLL_LIMIT {
+        polls += 1;
+        if transmit_done(slot) {
+            done = true;
+            break;
+        }
+    }
+    let _ = writeln!(uart,"OK udp-sent destination={}.{}.{}.{}:{} source-port={} bytes={} verified=true checksum=true done={} polls={}",
+        GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],DESTINATION_PORT,SOURCE_PORT,
+        PAYLOAD.len(),done,polls);
+    if !done {
+        let _ = writeln!(uart,"ERR udp-transmit reason=timeout");
+    }
 }
 
 /// Read one 32-bit device register out of a mapped window.

@@ -34,6 +34,10 @@ TX = re.compile(
 ARP = re.compile(
     r"arp-reply mac=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) ip=(\d+)\.(\d+)\.(\d+)\.(\d+) polls=(\d+)"
 )
+UDP = re.compile(
+    r"udp-sent destination=(\d+)\.(\d+)\.(\d+)\.(\d+):(\d+) source-port=(\d+) "
+    r"bytes=(\d+) verified=(\w+) checksum=(\w+) done=(\w+) polls=(\d+)"
+)
 ICMP = re.compile(
     r"icmp-reply from=(\d+)\.(\d+)\.(\d+)\.(\d+) sequence=(\d+) payload=(\d+) polls=(\d+)"
 )
@@ -253,6 +257,29 @@ def main():
         if int(sequence) != 1:
             raise AssertionError(f"e1000: the wrong sequence came back: {echo.group(0)!r}")
 
+        # The datagram has to validate under the same checks a receiver applies,
+        # including the pseudo-header checksum, and the controller has to take
+        # it. There is no reply to wait for: the name server would need an
+        # upstream this machine does not have.
+        datagram = UDP.search(present)
+        if datagram is None:
+            raise AssertionError(f"e1000: no UDP report in {present!r}")
+        a, b, c, d, port, source_port, length, verified, checksum, done, polls = datagram.groups()
+        if verified != "true" or checksum != "true":
+            raise AssertionError(
+                f"e1000: the datagram did not validate locally: {datagram.group(0)!r}"
+            )
+        if done != "true":
+            raise AssertionError(
+                f"e1000: the controller never accepted the datagram: {datagram.group(0)!r}"
+            )
+        if int(port) != 53 or int(source_port) != 49152:
+            raise AssertionError(f"e1000: unexpected ports: {datagram.group(0)!r}")
+        if int(length) != 5:
+            raise AssertionError(f"e1000: unexpected payload length: {datagram.group(0)!r}")
+        if (int(a), int(b), int(c), int(d)) != (10, 0, 2, 2):
+            raise AssertionError(f"e1000: datagram addressed to the wrong host: {datagram.group(0)!r}")
+
         # And the machine must still work with a reset controller on the bus.
         if "OK ticks=" not in present:
             raise AssertionError(f"e1000: the timer stopped after the reset: {present!r}")
@@ -263,6 +290,12 @@ def main():
             "reset_cleared": cleared == "true",
             "reset_polls": int(polls),
             "mac_after_reset": after_address,
+            "udp": {
+                "destination": f"{a}.{b}.{c}.{d}:{port}",
+                "source_port": int(source_port),
+                "bytes": int(length),
+                "done": done == "true",
+            },
             "icmp": {
                 "from": f"{a}.{b}.{c}.{d}",
                 "sequence": int(sequence),
@@ -308,6 +341,8 @@ def main():
             raise AssertionError(f"none: expected the kernel to report no NIC: {absent!r}")
         if NETWORK.search(absent) is not None:
             raise AssertionError(f"none: a NIC was reported on a machine without one: {absent!r}")
+        if UDP.search(absent) is not None or "OK udp-sent" in absent:
+            raise AssertionError(f"none: UDP ran with no NIC present: {absent!r}")
         if ICMP.search(absent) is not None or "OK icmp-request" in absent:
             raise AssertionError(f"none: ICMP ran with no NIC present: {absent!r}")
         if ARP.search(absent) is not None or "OK arp-request" in absent:

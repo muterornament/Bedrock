@@ -11,6 +11,7 @@ pub mod model;
 pub mod net;
 pub mod protocol;
 pub mod qwen;
+pub mod udp;
 pub mod hardware;
 pub mod heap;
 pub mod interrupts;
