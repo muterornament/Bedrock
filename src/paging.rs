@@ -344,7 +344,9 @@ mod tests {
 
         // The top of the 48-bit canonical range still splits cleanly.
         let high = split(0x0000_7fff_ffff_ffff);
-        assert_eq!(high.pml4, 511);
+        // The top of the 47-bit user range: nine bits of PML4 index, so
+        // the last index is 255, not 511.
+        assert_eq!(high.pml4, 255);
         assert_eq!(high.pdpt, 511);
         assert_eq!(high.directory, 511);
         assert_eq!(high.table, 511);
@@ -377,17 +379,17 @@ mod tests {
         let (pml4, _, directory, _) = unsafe { build() };
         unsafe {
             let first = translate(pml4, 0x1234);
-            assert_eq!(first, Mapping::Large { frame: 0, flags: PRESENT | WRITABLE, size: HUGE_BYTES });
+            assert_eq!(first, Mapping::Large { frame: 0, flags: PRESENT | WRITABLE | HUGE, size: HUGE_BYTES });
             let second = translate(pml4, HUGE_BYTES + 0x10);
             assert_eq!(
                 second,
-                Mapping::Large { frame: HUGE_BYTES, flags: PRESENT | WRITABLE, size: HUGE_BYTES }
+                Mapping::Large { frame: HUGE_BYTES, flags: PRESENT | WRITABLE | HUGE, size: HUGE_BYTES }
             );
             // The last page of the window is mapped too.
             let last = translate(pml4, GIB_BYTES - 1);
             assert_eq!(
                 last,
-                Mapping::Large { frame: GIB_BYTES - HUGE_BYTES, flags: PRESENT | WRITABLE, size: HUGE_BYTES }
+                Mapping::Large { frame: GIB_BYTES - HUGE_BYTES, flags: PRESENT | WRITABLE | HUGE, size: HUGE_BYTES }
             );
             // The directory really has 512 entries, all present.
             for index in 0..ENTRIES {
@@ -521,7 +523,7 @@ mod tests {
                 translate(pml4, 0x1000),
                 Mapping::Large {
                     frame: 0,
-                    flags: PRESENT | WRITABLE | PWT | PCD,
+                    flags: PRESENT | WRITABLE | HUGE | PWT | PCD,
                     size: HUGE_BYTES
                 }
             );
