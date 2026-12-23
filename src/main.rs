@@ -1277,7 +1277,8 @@ fn program_receive(uart: &mut Serial, base: u64) -> bool {
         write_register(base,e1000::REGISTER_RDH,0);
         write_register(base,e1000::REGISTER_RDT,(net::RX_DESCRIPTORS - 1) as u32);
         write_register(base,e1000::REGISTER_RCTL,
-            e1000::RCTL_EN | e1000::RCTL_BAM | e1000::RCTL_SECRC);
+            e1000::RCTL_EN | e1000::RCTL_BAM | e1000::RCTL_SECRC
+                | e1000::RCTL_UPE | e1000::RCTL_MPE);
         NIC_RX_RING = ring;
     }
     // Read the ring registers back: a write that did not land looks exactly
@@ -1432,8 +1433,11 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
         }
     }
     let sent_after = unsafe { read_register(base,e1000::REGISTER_GPTC) };
-    let _ = writeln!(uart,"OK arp-transmit slot={} done={} polls={} gptc={}->{}",
-        slot,transmitted,transmit_polls,sent_before,sent_after);
+    let tctl = unsafe { read_register(base,e1000::REGISTER_TCTL) };
+    let tdh = unsafe { read_register(base,e1000::REGISTER_TDH) };
+    let tdt = unsafe { read_register(base,e1000::REGISTER_TDT) };
+    let _ = writeln!(uart,"OK arp-transmit slot={} done={} polls={} gptc={}->{} tctl={:#010x} tdh={} tdt={}",
+        slot,transmitted,transmit_polls,sent_before,sent_after,tctl,tdh & 0xffff,tdt & 0xffff);
     let _ = writeln!(uart,"OK arp-request target={}.{}.{}.{} source={}.{}.{}.{}",
         GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
         GUEST_IP[0],GUEST_IP[1],GUEST_IP[2],GUEST_IP[3]);

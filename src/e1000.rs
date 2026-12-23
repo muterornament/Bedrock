@@ -40,6 +40,10 @@ pub const REGISTER_RCTL: u16 = 0x0100;
 
 /// Receive enable in the receive control register.
 pub const RCTL_EN: u32 = 1 << 1;
+/// Accept unicast frames addressed to any station.
+pub const RCTL_UPE: u32 = 1 << 3;
+/// Accept multicast frames addressed to any group.
+pub const RCTL_MPE: u32 = 1 << 4;
 /// Accept broadcast frames.
 pub const RCTL_BAM: u32 = 1 << 15;
 /// Strip the trailing CRC before the frame reaches memory.
