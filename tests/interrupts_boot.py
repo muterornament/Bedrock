@@ -126,6 +126,12 @@ def main():
             results["recovered"] = [name for _, _, name in recoverable]
 
             # Still serving, and the timer kept running through the faults.
+            #
+            # A short wait first: the whole recovery sequence now completes in
+            # less than one 10 ms tick, so reading immediately can legitimately
+            # show no advance and would test the timing of the test rather than
+            # the timer.
+            time.sleep(0.25)
             after = ticks()
             if after <= second:
                 raise AssertionError(f"timer stalled across recovered faults: {second} -> {after}")
