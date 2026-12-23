@@ -40,6 +40,10 @@ struct DescriptorPointer {
 
 static mut TABLE: Table = Table([0; VECTORS * 2]);
 static mut RECOVERY: *mut RecoveryPoint = ptr::null_mut();
+/// The location of the last fault and how many times in a row it has repeated.
+static mut REPEATED_FAULT: (u64, u64, u32) = (0, 0, 0);
+/// How many times one fault may repeat before recovery is refused.
+const REPEAT_LIMIT: u32 = 32;
 
 extern "sysv64" {
     fn isr_0();
@@ -473,14 +477,35 @@ fn handle_exception(frame: &mut InterruptFrame) {
     let recoverable = entry.map(|e| e.recoverable).unwrap_or(false);
     let point = unsafe { RECOVERY };
     if recoverable && !point.is_null() {
-        let _ = writeln!(
-            uart,
-            "OK fault-recovered vector={} name={} action=resume",
-            frame.vector, name
-        );
-        // Does not return here: it restores the recorded frame and continues
-        // in the caller that armed the recovery point.
-        unsafe { bedrock_recover_resume(point) };
+        // A fault that repeats at the same instruction with the same stack is
+        // not being recovered from: resuming simply runs it again. Allow a few
+        // repeats and then stop, so a broken recovery path produces a
+        // diagnostic instead of a machine that appears to hang.
+        let key = (frame.rip, frame.rsp);
+        let repeated = unsafe {
+            if REPEATED_FAULT.0 == key.0 && REPEATED_FAULT.1 == key.1 {
+                REPEATED_FAULT.2 = REPEATED_FAULT.2.saturating_add(1);
+            } else {
+                REPEATED_FAULT = (key.0, key.1, 1);
+            }
+            REPEATED_FAULT.2
+        };
+        if repeated > REPEAT_LIMIT {
+            let _ = writeln!(
+                uart,
+                "ERR fault-loop rip={:#x} rsp={:#x} repeats={} action=halt",
+                frame.rip, frame.rsp, repeated
+            );
+        } else {
+            let _ = writeln!(
+                uart,
+                "OK fault-recovered vector={} name={} action=resume",
+                frame.vector, name
+            );
+            // Does not return here: it restores the recorded frame and
+            // continues in the caller that armed the recovery point.
+            unsafe { bedrock_recover_resume(point) };
+        }
     }
     let _ = writeln!(
         uart,
