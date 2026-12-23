@@ -355,6 +355,8 @@ isr_common:
 
 .global bedrock_recover_capture
 bedrock_recover_capture:
+    pop rax
+    mov qword ptr [rdi + 64], rax
     mov qword ptr [rdi], rsp
     mov qword ptr [rdi + 8], rbp
     mov qword ptr [rdi + 16], rbx
@@ -366,7 +368,7 @@ bedrock_recover_capture:
     pop rax
     mov qword ptr [rdi + 56], rax
     xor eax, eax
-    ret
+    jmp qword ptr [rdi + 64]
 
 .global bedrock_recover_resume
 bedrock_recover_resume:
@@ -380,8 +382,9 @@ bedrock_recover_resume:
     mov rax, qword ptr [rdi + 56]
     push rax
     popfq
+    mov r11, qword ptr [rdi + 64]
     mov eax, 1
-    ret
+    jmp r11
     "#
 );
 
@@ -500,16 +503,11 @@ fn handle_exception(frame: &mut InterruptFrame) {
             // Report what the resume is about to use, because the failure mode
             // of a broken longjmp is a jump to a nonsense address with no clue
             // as to which value was wrong.
-            let saved = unsafe { (*point).rsp };
-            let return_address = if saved >= 0x1000 && saved % 8 == 0 {
-                unsafe { ptr::read_volatile(saved as *const u64) }
-            } else {
-                0
-            };
+            let (saved, return_address) = unsafe { ((*point).rsp, (*point).return_address) };
             let _ = writeln!(
                 uart,
-                "OK fault-recovered vector={} name={} action=resume point={:#x} saved-rsp={:#x} return={:#x}",
-                frame.vector, name, point as u64, saved, return_address
+                "OK fault-recovered vector={} name={} action=resume saved-rsp={:#x} return={:#x}",
+                frame.vector, name, saved, return_address
             );
             // Does not return here: it restores the recorded frame and
             // continues in the caller that armed the recovery point.

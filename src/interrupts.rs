@@ -223,6 +223,15 @@ pub struct RecoveryPoint {
     pub r14: u64,
     pub r15: u64,
     pub rflags: u64,
+    /// Where the capture call returns to.
+    ///
+    /// This is kept here rather than left on the stack, which is where a
+    /// `ret` would normally find it. The saved stack pointer sits only a few
+    /// bytes above the stack the interrupted code was using, so the frame the
+    /// CPU pushes on the way into the fault handler lands exactly on top of
+    /// that return address: the fault destroyed the record of where to resume.
+    /// Keeping it in the structure puts it somewhere no fault frame reaches.
+    pub return_address: u64,
 }
 
 impl RecoveryPoint {
@@ -235,6 +244,7 @@ impl RecoveryPoint {
         r14: 0,
         r15: 0,
         rflags: 0,
+        return_address: 0,
     };
 
     /// A point that has never been captured cannot be resumed.
@@ -412,7 +422,8 @@ mod tests {
         assert_eq!(offset_of!(RecoveryPoint, r14), 40);
         assert_eq!(offset_of!(RecoveryPoint, r15), 48);
         assert_eq!(offset_of!(RecoveryPoint, rflags), 56);
-        assert_eq!(size_of::<RecoveryPoint>(), 64);
+        assert_eq!(offset_of!(RecoveryPoint, return_address), 64);
+        assert_eq!(size_of::<RecoveryPoint>(), 72);
         assert!(!RecoveryPoint::EMPTY.is_armed());
     }
 
