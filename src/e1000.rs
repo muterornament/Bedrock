@@ -30,6 +30,11 @@ pub const TCTL_CT_ETHERNET: u32 = 0x10 << 4;
 pub const TCTL_COLD_FULL: u32 = 0x40 << 12;
 /// Inter-packet gap for a 1000 Mbit link: the value the datasheet gives.
 pub const TIPG_DEFAULT: u32 = 0x0060_200a;
+/// Good packets received count, maintained by the controller itself.
+pub const REGISTER_GPRC: u16 = 0x04074;
+/// Good packets transmitted count.
+pub const REGISTER_GPTC: u16 = 0x04080;
+
 /// Receive control.
 pub const REGISTER_RCTL: u16 = 0x0100;
 
@@ -296,6 +301,8 @@ mod tests {
             REGISTER_IMS,
             REGISTER_IMC,
             REGISTER_RCTL,
+            REGISTER_GPRC,
+            REGISTER_GPTC,
             REGISTER_TCTL,
             REGISTER_TIPG,
             REGISTER_RDBAL,

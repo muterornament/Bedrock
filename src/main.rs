@@ -1411,6 +1411,11 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
         let _ = writeln!(uart,"ERR arp-build failed");
         return None;
     };
+    // The controller keeps its own counters. They settle the question the
+    // descriptor cannot: whether the frame reached the other end at all.
+    let sent_before = unsafe { read_register(base,e1000::REGISTER_GPTC) };
+    let received_before = unsafe { read_register(base,e1000::REGISTER_GPRC) };
+
     let Some(slot) = send_frame(base,&frame[..length]) else {
         let _ = writeln!(uart,"ERR arp-send unavailable");
         return None;
@@ -1426,7 +1431,9 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
             break;
         }
     }
-    let _ = writeln!(uart,"OK arp-transmit slot={} done={} polls={}",slot,transmitted,transmit_polls);
+    let sent_after = unsafe { read_register(base,e1000::REGISTER_GPTC) };
+    let _ = writeln!(uart,"OK arp-transmit slot={} done={} polls={} gptc={}->{}",
+        slot,transmitted,transmit_polls,sent_before,sent_after);
     let _ = writeln!(uart,"OK arp-request target={}.{}.{}.{} source={}.{}.{}.{}",
         GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
         GUEST_IP[0],GUEST_IP[1],GUEST_IP[2],GUEST_IP[3]);
@@ -1470,7 +1477,9 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
     // "something came back and was not an ARP reply".
     let seen = unsafe { PACKETS }.seen;
     let rdh = unsafe { read_register(base,e1000::REGISTER_RDH) };
-    let _ = writeln!(uart,"ERR arp-timeout polls={} frames-seen={} receive-head={}",polls,seen,rdh & 0xffff);
+    let gprc = unsafe { read_register(base,e1000::REGISTER_GPRC) };
+    let _ = writeln!(uart,"ERR arp-timeout polls={} frames-seen={} receive-head={} gprc={}->{}",
+        polls,seen,rdh & 0xffff,received_before,gprc);
     None
 }
 
