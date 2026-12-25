@@ -93,15 +93,36 @@
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
 
-  /* ------------------------------------------------------------------ copy buttons */
+  /* ------------------------------------------------------------------ code blocks */
+  var LANG_LABELS = { sh: "Shell", rust: "Rust", toml: "TOML", json: "JSON", text: "Text" };
+
   Array.prototype.forEach.call(document.querySelectorAll(".prose pre"), function (pre) {
+    var code = pre.querySelector("code");
+    var lang = "text";
+    if (code) {
+      var match = /language-([a-z]+)/.exec(code.className || "");
+      if (match) lang = match[1];
+    }
+
+    // Wrap the block so it can carry a header strip without the strip scrolling
+    // sideways with the code.
+    var wrap = document.createElement("div");
+    wrap.className = "code-block";
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+
+    var head = document.createElement("div");
+    head.className = "code-head";
+    var label = document.createElement("span");
+    label.textContent = LANG_LABELS[lang] || lang;
+    head.appendChild(label);
+
     var btn = document.createElement("button");
     btn.className = "copy-btn";
     btn.type = "button";
     btn.textContent = "Copy";
     btn.setAttribute("aria-label", "Copy code");
     btn.addEventListener("click", function () {
-      var code = pre.querySelector("code");
       var text = code ? code.textContent : pre.textContent;
       var done = function () {
         btn.textContent = "Copied";
@@ -114,7 +135,8 @@
         fallback(text, done);
       }
     });
-    pre.appendChild(btn);
+    head.appendChild(btn);
+    wrap.insertBefore(head, pre);
   });
 
   function fallback(text, done) {
@@ -201,6 +223,20 @@
   if (flowDiagram) {
     wireDiagram(flowDiagram, document.getElementById("flow-detail"), ".fnode");
   }
+
+  /* ------------------------------------------------------------------ back to top */
+  var toTop = document.createElement("button");
+  toTop.className = "to-top";
+  toTop.type = "button";
+  toTop.setAttribute("aria-label", "Back to top");
+  toTop.innerHTML = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  toTop.addEventListener("click", function () {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+  document.body.appendChild(toTop);
+  window.addEventListener("scroll", function () {
+    toTop.classList.toggle("visible", window.scrollY > 700);
+  }, { passive: true });
 
   /* ------------------------------------------------------------------ search */
   var backdrop = document.getElementById("search-backdrop");

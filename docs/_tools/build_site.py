@@ -55,6 +55,38 @@ def breadcrumb(slug: str):
     return "", slug
 
 
+def ordered_pages():
+    """Every navigable page, in the order the sidebar shows them."""
+    return [url for _, entries in NAV for url, _ in entries]
+
+
+def page_nav(slug: str) -> str:
+    """Previous/next links across the reading order."""
+    order = ordered_pages()
+    if slug not in order:
+        return ""
+    index = order.index(slug)
+    parts = ['<nav class="page-nav" aria-label="Page navigation">']
+    if index > 0:
+        prev = order[index - 1]
+        parts.append(
+            f'<a class="pn-prev" href="{prev}"><div class="pn-label">Previous</div>'
+            f'<div class="pn-title">{html.escape(page_title(prev))}</div></a>'
+        )
+    else:
+        parts.append('<span class="pn-empty"></span>')
+    if index + 1 < len(order):
+        nxt = order[index + 1]
+        parts.append(
+            f'<a class="pn-next" href="{nxt}"><div class="pn-label">Next</div>'
+            f'<div class="pn-title">{html.escape(page_title(nxt))}</div></a>'
+        )
+    else:
+        parts.append('<span class="pn-empty"></span>')
+    parts.append("</nav>")
+    return "".join(parts)
+
+
 def sidebar_html(current: str) -> str:
     parts = ['<nav class="nav" aria-label="Documentation">']
     for group, entries in NAV:
@@ -155,6 +187,7 @@ def shell(slug: str, body: str, description: str, is_home: bool = False) -> str:
     <article class="prose">
 {heading}{body}
     </article>
+    {page_nav(slug)}
     <footer class="page-foot">
       <a class="foot-link" href="index.html">&larr; Documentation home</a>
       <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
