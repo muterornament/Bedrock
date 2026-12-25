@@ -365,8 +365,9 @@ pci
 
 ### IPv4 and an echo
 
-An ARP reply is answered by whatever hands frames over, so it proves the link
-and the rings but not much about the header. An ICMP echo is stricter: the peer
+An ARP reply is answered by whatever hands frames over, so it would prove the
+link and the rings but not much about the header. It is not working yet: see the
+receive ring above. An ICMP echo is stricter: the peer
 has to parse our IPv4 header, agree its checksum is right, notice the message is
 addressed to it, and build a reply with a checksum of its own. It is the first
 thing here that a foreign implementation has to agree with.
@@ -532,8 +533,12 @@ structures, plus a guarded, bounded controller reset.
 descriptor rings are guaranteed physically contiguous.
 - A programmed transmit ring and a bounded, verifiable single-frame transmit,
 confirmed by the controller's done bit and ring head.
-- A programmed receive ring, and an ARP request/reply round trip against QEMU's
-emulated gateway — the first check that does not rely on our own accounting.
+- A programmed receive ring that does not yet receive. The controller accepts its
+descriptors and the transmit path is confirmed by the ring head, but no frame has
+ever arrived: with the PHY put into loopback, so the controller feeds its own
+transmission back into its own receiver, nothing comes back either. The receive
+path is the part that is wrong, and the ARP round trip it was meant to prove has
+not been observed.
 - IPv4 header construction and the internet checksum, with an ICMP echo round
 trip that a foreign IP stack has to answer correctly.
 - UDP datagrams with the pseudo-header checksum, validated locally against the

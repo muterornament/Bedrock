@@ -1562,6 +1562,7 @@ OK sockets open=1 bound=1 connected=0 binds=1 matches=2 misses=1
     <tr><td>Transmit ring</td><td>Working</td><td>Descriptor completes, ring head advances</td></tr>
     <tr><td>Receive ring</td><td>Programmed and enabled</td><td>Registers read back correctly</td></tr>
     <tr><td>ARP</td><td><strong>No reply yet</strong></td><td>Request leaves; nothing returns</td></tr>
+    <tr><td>Receive path</td><td><strong>Broken</strong></td><td>Loopback returns nothing either</td></tr>
     <tr><td>IPv4 / ICMP / UDP / TCP</td><td>Pure logic tested on the host</td><td>177 unit tests, boot self-tests</td></tr>
     <tr><td>Live TCP connection</td><td>Not yet</td><td>No retransmission or timers</td></tr>
   </tbody>
@@ -1570,10 +1571,16 @@ OK sockets open=1 bound=1 connected=0 binds=1 matches=2 misses=1
 <div class="callout callout-warn">
   <h3>The honest status of ARP</h3>
   <p>
-    The ARP probe times out. The evidence says the frame leaves the controller — the transmit
-    descriptor completes and the ring head advances — and that the receive ring is enabled,
-    correctly based, and promiscuous, yet no frame ever arrives. That points at the peer or
-    the emulated network rather than the driver, but it is not yet proven.
+    The ARP probe times out, and the fault is on our side of the wire. The frame leaves the
+    controller: the descriptor completes, the ring head advances, and the bytes in DMA memory
+    are a correct ARP request. The receive ring is enabled, correctly based, promiscuous and
+    its registers read back exactly as written — yet no frame ever arrives.
+  </p>
+  <p>
+    Putting the PHY into loopback settles it. In loopback the controller feeds its own
+    transmission straight back into its own receiver, with no emulated network involved, and
+    nothing comes back either. So the receive path itself is what is broken; the gateway was
+    never the suspect.
   </p>
 </div>
 """
