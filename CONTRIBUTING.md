@@ -1,0 +1,152 @@
+# Contributing to Bedrock
+
+Bedrock is a bare-metal AI server layer: a freestanding Rust kernel that boots
+under UEFI, owns its own memory, page tables, interrupts and device drivers, and
+answers inference requests over a serial console.
+
+This file explains how to build it, test it, and the rules the codebase holds
+itself to. The full documentation is the website in [`docs/`](docs/index.html).
+
+## The one rule
+
+**Nothing is claimed until it has been observed.**
+
+Every subsystem in this repository has either a host unit test, a boot test that
+runs in QEMU, or an explicit note saying it is not finished yet. The README says
+"still outstanding: the NIC driver" in three places for exactly this reason —
+each was true when written and was removed when it stopped being true.
+
+If a subsystem has no test, say so in the docs. If a command is not implemented,
+do not list it. If a boot test is skipped, do not report it as passing.
+
+## Development environment
+
+```sh
+git clone https://github.com/muterornament/Bedrock.git
+cd Bedrock
+
+rustup target add x86_64-unknown-uefi
+# qemu-system-x86_64 and OVMF are needed for the boot tests
+
+cargo test --lib --target x86_64-unknown-linux-gnu   # host unit tests
+bash scripts/run.sh                                   # boot it in QEMU
+python3 tests/check_references.py                     # the reference gate
+```
+
+`rust-toolchain.toml` pins the `x86_64-unknown-uefi` target, so `cargo build`
+builds the firmware image by default. The host tests override the target on the
+command line.
+
+## Repository layout
+
+```text
+src/            the kernel: 38 Rust files, one binary and one library
+  main.rs       UEFI entry, boot orchestration, the command loop
+  lib.rs        the 24 modules shared with the host test build
+  *.rs          one subsystem per file
+tests/          18 Python scripts: boot tests, the reference gate, gateway tests
+scripts/        run.sh, build_usb.sh, the gateway, the client, the model converter
+models/         xor.json, threshold.json — sample classifier descriptions
+docs/           the documentation website
+*.md            the design notes, one per subsystem
+.github/        CI workflows
+```
+
+## Coding standards
+
+- **No dependencies.** `[dependencies]` is empty and should stay that way. The
+  kernel is `no_std` and builds with no crates.
+- **Pure logic in the library.** If a function does not touch a register, it
+  belongs in a module under `src/lib.rs` with a `#[test]` beside it.
+- **Register access stays in the driver.** Ring arithmetic, checksums and state
+  machines are data, not MMIO.
+- **Every allocation is bounded.** A poll has a limit; a request that cannot be
+  met is refused, not truncated.
+- **Fail closed.** If the state is unknown, stop.
+- **Comment the why.** The code says what; the comment should say why it is that
+  way — especially when a simpler version was wrong.
+
+## Commit conventions
+
+Commits are written in the imperative mood, with a subject line that fits in
+about 70 characters and a body that explains the problem. A good body answers:
+what was wrong, what the evidence was, and what the change does about it.
+
+```text
+Keep the resume address out of reach of the fault frame
+
+The diagnostics said return=0x10 where a code address belonged, and the reason
+is structural: the recovery point's saved stack pointer sits only eight bytes
+above the stack the interrupted code was using, so the forty-byte frame the CPU
+pushes on the way into the fault handler lands exactly on top of the saved
+return address.
+
+The return address is now stored in the RecoveryPoint rather than left on the
+stack, and both sides jump to it rather than returning through it.
+```
+
+## Branching and pull requests
+
+1. Branch from `main`.
+2. Make one focused change. A feature and a refactor in the same pull request
+   are two pull requests.
+3. Add the test that would fail without your change.
+4. Run the reference gate and the host tests before pushing.
+5. Open the pull request with what you ran and what you observed.
+
+## Code review
+
+A reviewer asks three questions, in order:
+
+1. **Is it tested?** A host test, a boot test, or an explicit note saying why
+   neither is possible.
+2. **Is it bounded?** Every loop has a limit, every allocation has a check,
+   every parser rejects rather than overruns.
+3. **Does the documentation still match?** If the change makes a sentence in
+   `README.md` or `docs/` false, fix the sentence in the same change.
+
+## Reporting an issue
+
+Include the boot transcript. Every subsystem prints an `OK` line as it comes up,
+so the last line before the failure is usually the answer.
+
+```text
+What you did:
+  bash scripts/run.sh with BEDROCK_NIC=e1000
+
+What you expected:
+  OK arp-reply ...
+
+What happened:
+  ERR arp-timeout polls=20000 frames-seen=0 receive-head=0
+```
+
+## Documentation contributions
+
+The documentation website lives in `docs/` and is generated by
+`docs/_tools/build_site.py` from `docs/_tools/content.py`.
+
+```sh
+python3 docs/_tools/build_site.py     # rebuild the site
+python3 docs/_tools/verify_site.py    # check links, anchors and structure
+```
+
+Edit the content, run the generator, and check the output. Do not edit the
+generated `docs/*.html` files by hand — they are overwritten on the next build.
+See [`docs/maintenance.html`](docs/maintenance.html) for the conventions.
+
+## What to work on
+
+| Area | State |
+| --- | --- |
+| Scheduler | Not started — one core, one request at a time |
+| Live TCP | Retransmission, TIME-WAIT timer, receive buffering |
+| ARP reply | Request leaves, nothing returns — needs a packet-level look |
+| Persistent storage | Model I/O is fw_cfg or a firmware-readable volume |
+| Real hardware | Never tested outside QEMU |
+| GPU compute | Not started — GOP gives a framebuffer, not a queue |
+
+## License
+
+By contributing you agree that your work is licensed under the MIT License in
+[`LICENSE`](LICENSE).

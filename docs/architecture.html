@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture — Bedrock</title>
+<meta name="description" content="Bedrock is one UEFI executable. It boots in firmware, takes ownership of the machine, and then runs a single-threaded request loop. This page describes the boot sequence, the modul">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Architecture — Bedrock">
+<meta property="og:description" content="Bedrock is one UEFI executable. It boots in firmware, takes ownership of the machine, and then runs a single-threaded request loop. This page describes the boot sequence, the modul">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html" class="active" aria-current="page">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Overview</span><span>/</span><span aria-current="page">Architecture</span></nav>
+    <article class="prose">
+<h1>Architecture</h1>
+
+<p class="lede">
+  Bedrock is one UEFI executable. It boots in firmware, takes ownership of the machine, and
+  then runs a single-threaded request loop. This page describes the boot sequence, the module
+  map and how a request travels through the kernel.
+</p>
+
+<h2 id="boot-sequence">Boot sequence</h2>
+
+<p>
+  The order below is the order the kernel actually executes it in <code>src/main.rs</code>.
+  Each step depends on the one before it, and most steps print an <code>OK</code> line so a
+  boot transcript can be read as a checklist.
+</p>
+
+<ol class="steps">
+  <li><strong>Firmware entry.</strong> UEFI loads <code>BOOTX64.EFI</code> from the ESP. The
+  kernel starts as an ordinary UEFI application: firmware still owns the machine.</li>
+  <li><strong>Inventory.</strong> Through the EFI PCI I/O protocol and the Graphics Output
+  Protocol, Bedrock records every PCI function it can see and probes the framebuffer with a
+  pixel write/read/restore test. This is the last chance to use firmware services.</li>
+  <li><strong>ACPI root pointer.</strong> The RSDP address is read out of the UEFI
+  configuration table while it is still available.</li>
+  <li><strong>Exit Boot Services.</strong> From here on the kernel cannot call firmware. It
+  must own the GDT, the IDT, the page tables and every device it touches.</li>
+  <li><strong>GDT and IDT.</strong> A flat ring-0 GDT with a 64-bit TSS whose IST1 entry points
+  at a dedicated 16 KiB double-fault stack, and a 256-entry IDT covering the 32 CPU exceptions
+  plus the timer.</li>
+  <li><strong>PIC and PIT.</strong> The 8259A pair is remapped to <code>0x20</code>/<code>0x28</code>,
+  only IRQ0 is unmasked, and the 8254 is programmed to 100 Hz.</li>
+  <li><strong>Memory.</strong> Conventional regions above 1 MiB become frames; a contiguous
+  quarter of the largest region becomes the heap; a block after that becomes the DMA pool.</li>
+  <li><strong>Page tables.</strong> A flat identity map of the low 8 GiB using 2 MiB pages,
+  with one region split to 4 KiB so a single guard page can be left absent.</li>
+  <li><strong>ACPI tables.</strong> The XSDT (or RSDT) is walked, every table validated, and
+  the MADT and MCFG parsed.</li>
+  <li><strong>Device windows.</strong> The pages covering APICs, the PCIe configuration window
+  and the framebuffer are marked uncached in the live page tables.</li>
+  <li><strong>PCIe.</strong> Configuration space is read natively through the ECAM window the
+  MCFG describes, and a NIC is found by class code.</li>
+  <li><strong>NIC bring-up.</strong> Station address read, guarded reset, descriptor rings
+  programmed, a transmit verified.</li>
+  <li><strong>Kernel stack.</strong> The kernel switches off the firmware stack onto its own
+  256 KiB stack, carrying the remaining boot state in a structure left where it was built.</li>
+  <li><strong>Service loop.</strong> The <code>bedrock&gt;</code> prompt. One command at a
+  time, one response line, forever.</li>
+</ol>
+
+<h2 id="module-map">Module map</h2>
+
+<p>
+  <code>src/lib.rs</code> exposes 24 modules that are shared between the kernel binary and the
+  host test build. Everything that is pure logic lives there so it can be tested on the host
+  without an emulator.
+</p>
+
+<table>
+  <thead><tr><th>Module</th><th>Responsibility</th><th>Lines</th></tr></thead>
+  <tbody>
+    <tr><td><code>main.rs</code></td><td>UEFI entry, boot orchestration, the command loop</td><td>1988</td></tr>
+    <tr><td><code>tcp.rs</code></td><td>TCP header, checksum, state machine</td><td>713</td></tr>
+    <tr><td><code>acpi.rs</code></td><td>RSDP, XSDT/RSDT, MADT, MCFG</td><td>641</td></tr>
+    <tr><td><code>paging.rs</code></td><td>Page tables, identity map, translation, guard</td><td>583</td></tr>
+    <tr><td><code>idt.rs</code></td><td>IDT, exception stubs, dispatcher, recovery</td><td>535</td></tr>
+    <tr><td><code>heap.rs</code></td><td>First-fit kernel heap and <code>GlobalAlloc</code></td><td>532</td></tr>
+    <tr><td><code>page.rs</code></td><td>Frames, regions, carving contiguous pools</td><td>516</td></tr>
+    <tr><td><code>interrupts.rs</code></td><td>Exception table, tick arithmetic, PIT maths</td><td>509</td></tr>
+    <tr><td><code>ipv4.rs</code></td><td>IPv4 header, checksums, ICMP echo</td><td>417</td></tr>
+    <tr><td><code>e1000.rs</code></td><td>e1000 register map and station address</td><td>352</td></tr>
+    <tr><td><code>sockets.rs</code></td><td>Endpoint table and datagram matching</td><td>343</td></tr>
+    <tr><td><code>pci.rs</code></td><td>ECAM configuration-space access</td><td>330</td></tr>
+    <tr><td><code>udp.rs</code></td><td>UDP header and pseudo-header checksum</td><td>318</td></tr>
+    <tr><td><code>neighbour.rs</code></td><td>Fixed ARP cache with age eviction</td><td>313</td></tr>
+    <tr><td><code>net.rs</code></td><td>Descriptor layout and ring arithmetic</td><td>308</td></tr>
+    <tr><td><code>uefi.rs</code></td><td>Firmware services, memory map, config table</td><td>285</td></tr>
+    <tr><td><code>dma.rs</code></td><td>Contiguous bump pool for device memory</td><td>240</td></tr>
+    <tr><td><code>arp.rs</code></td><td>ARP request and reply layout</td><td>238</td></tr>
+    <tr><td><code>ethernet.rs</code></td><td>Frame header, classification, counters</td><td>231</td></tr>
+    <tr><td><code>hardware.rs</code></td><td>PCI inventory and vendor/class names</td><td>190</td></tr>
+    <tr><td><code>firmware_model.rs</code></td><td>Model discovery from the boot volume</td><td>176</td></tr>
+    <tr><td><code>model.rs</code></td><td>BRM1 classifier format and evaluation</td><td>163</td></tr>
+    <tr><td><code>firmware_hw.rs</code></td><td>GOP graphics probing</td><td>153</td></tr>
+    <tr><td><code>memory.rs</code></td><td>UEFI memory-map regions</td><td>143</td></tr>
+    <tr><td><code>frames.rs</code></td><td>Frame allocator facade and self-test</td><td>122</td></tr>
+    <tr><td><code>catalog.rs</code></td><td>Model catalog and selection</td><td>113</td></tr>
+    <tr><td><code>gdt.rs</code></td><td>GDT, TSS, far return to the kernel code segment</td><td>109</td></tr>
+    <tr><td><code>protocol.rs</code></td><td>Command parsing and hex decoding</td><td>101</td></tr>
+    <tr><td><code>pic.rs</code></td><td>8259A remap and masking</td><td>92</td></tr>
+    <tr><td><code>fwcfg.rs</code></td><td>QEMU fw_cfg DMA weight transfer</td><td>84</td></tr>
+    <tr><td><code>allocator.rs</code></td><td><code>GlobalAlloc</code> shim over the heap</td><td>83</td></tr>
+    <tr><td><code>kstack.rs</code></td><td>Kernel stack area, guard, stack switch</td><td>81</td></tr>
+    <tr><td><code>status_screen.rs</code></td><td>On-screen boot status panel</td><td>77</td></tr>
+    <tr><td><code>serial.rs</code></td><td>COM1 output and formatting</td><td>69</td></tr>
+    <tr><td><code>lib.rs</code></td><td>Module list shared with the host tests</td><td>55</td></tr>
+    <tr><td><code>timer.rs</code></td><td>Tick counter and sleep</td><td>52</td></tr>
+    <tr><td><code>safety.rs</code></td><td>Fail-closed inference interlock</td><td>31</td></tr>
+    <tr><td><code>qwen.rs</code></td><td>Qwen2.5-0.5B transformer</td><td>341</td></tr>
+  </tbody>
+</table>
+
+<h2 id="request-flow">How a request flows</h2>
+
+<p>
+  This is the path of a single <code>infer</code> command, from the serial port to a line of
+  output. Everything happens on one core, with the timer interrupt arriving in the middle.
+</p>
+
+<div class="diagram" id="flow-diagram">
+  <ol class="flow">
+    <li><button class="fnode" data-detail="f1" type="button"><span>Serial RX</span></button></li>
+    <li><button class="fnode" data-detail="f2" type="button"><span>Line buffer</span></button></li>
+    <li><button class="fnode" data-detail="f3" type="button"><span>Command parse</span></button></li>
+    <li><button class="fnode" data-detail="f4" type="button"><span>Safety interlock</span></button></li>
+    <li><button class="fnode" data-detail="f5" type="button"><span>Model evaluate</span></button></li>
+    <li><button class="fnode" data-detail="f6" type="button"><span>Format reply</span></button></li>
+  </ol>
+  <div class="diagram-detail" id="flow-detail" aria-live="polite">
+    <p class="diagram-hint">Select a stage to see what happens there.</p>
+  </div>
+
+  <div hidden>
+    <div data-for="f1">
+      <h4>Serial RX</h4>
+      <p>Polled reads of the COM1 data register at <code>0x3f8</code>. The timer interrupt
+      can arrive between any two bytes.</p>
+    </div>
+    <div data-for="f2">
+      <h4>Line buffer</h4>
+      <p>Bytes accumulate until LF, CR or CRLF. A line longer than the maximum is discarded
+      through the next terminator rather than truncated.</p>
+    </div>
+    <div data-for="f3">
+      <h4>Command parse</h4>
+      <p><code>protocol::parse</code> splits the line into words and hex-decodes where
+      needed. An unknown command answers <code>ERR request unknown-command</code>.</p>
+    </div>
+    <div data-for="f4">
+      <h4>Safety interlock</h4>
+      <p>The fail-closed check runs before any inference. If the lock is engaged the request
+      is refused with <code>ERR safety-locked</code> and nothing is evaluated.</p>
+    </div>
+    <div data-for="f5">
+      <h4>Model evaluate</h4>
+      <p>The classifier multiplies inputs through its layers; the transformer runs RMSNorm,
+      attention, RoPE, a gated FFN and greedy selection over its KV cache.</p>
+    </div>
+    <div data-for="f6">
+      <h4>Format reply</h4>
+      <p>The result is written to the serial port as one line, then the prompt is printed
+      again and the loop waits for the next command.</p>
+    </div>
+  </div>
+</div>
+
+<h2 id="design-decisions">Design decisions worth knowing</h2>
+
+<div class="callout">
+  <h3>Identity mapping, not a higher-half kernel</h3>
+  <p>
+    The image, the heap, the frame pool, the model and the framebuffer all sit below 8 GiB, so
+    the kernel maps the low 8 GiB to itself with 2 MiB pages. Loading CR3 therefore cannot
+    invalidate a pointer the kernel already holds — a whole class of bug disappears at the
+    cost of 8 GiB of address space that a bare-metal appliance is not using anyway.
+  </p>
+</div>
+
+<div class="callout">
+  <h3>Device memory is uncached, RAM is cached</h3>
+  <p>
+    A cached read of a device register returns stale status, and a cached write can be
+    coalesced or dropped. The pages covering each device window are adjusted in place to keep
+    their identity address and gain the write-through and cache-disable bits. Windows are
+    widened to the enclosing 2 MiB page, so the caller must only pass device memory.
+  </p>
+</div>
+
+<div class="callout">
+  <h3>Fail closed on faults</h3>
+  <p>
+    Faults a malformed request can cause — <code>#DE</code>, <code>#BP</code>, <code>#OF</code>,
+    <code>#BR</code>, <code>#UD</code> — are reported and resumed: the request is abandoned and
+    the service keeps answering. Every other fault, including <code>#DF</code>, <code>#GP</code>
+    and <code>#PF</code>, prints a register dump and halts, because continuing would run on
+    state the kernel can no longer trust.
+  </p>
+</div>
+
+<div class="callout">
+  <h3>No red zone</h3>
+  <p>
+    The firmware target is compiled with <code>-C no-redzone</code>. On the SysV ABI a leaf
+    function may keep live data in the 128 bytes below RSP, which is exactly where the CPU
+    writes an interrupt frame — and the timer fires in the middle of the inference kernels.
+  </p>
+</div>
+
+<h2 id="what-is-not-there">What is not there yet</h2>
+
+<ul>
+  <li>No scheduler: one core, one request at a time, a busy poll loop.</li>
+  <li>No native TLS, DNS, or HTTP: the transport is a serial line or a socket bridge.</li>
+  <li>No persistent storage: model I/O uses QEMU's fw_cfg device or a firmware-readable volume.</li>
+  <li>No GPU compute: GOP gives a framebuffer, not a compute queue.</li>
+  <li>No retransmission or TIME-WAIT timer in TCP.</li>
+  <li>Real hardware is untested; the only machine the tests boot is QEMU q35 with OVMF.</li>
+</ul>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

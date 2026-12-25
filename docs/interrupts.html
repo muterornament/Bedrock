@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrupts and faults — Bedrock</title>
+<meta name="description" content="After the boot-services handoff Bedrock installs its own descriptor tables. This page describes the GDT, the IDT, the timer, and the exception dispatcher that decides whether a fau">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Interrupts and faults — Bedrock">
+<meta property="og:description" content="After the boot-services handoff Bedrock installs its own descriptor tables. This page describes the GDT, the IDT, the timer, and the exception dispatcher that decides whether a fau">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html" class="active" aria-current="page">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Subsystems</span><span>/</span><span aria-current="page">Interrupts and faults</span></nav>
+    <article class="prose">
+<h1>Interrupts and faults</h1>
+
+<p class="lede">
+  After the boot-services handoff Bedrock installs its own descriptor tables. This page
+  describes the GDT, the IDT, the timer, and the exception dispatcher that decides whether a
+  fault is survivable.
+</p>
+
+<h2 id="gdt-and-tss">GDT and TSS</h2>
+
+<p>
+  A flat ring-0 GDT: kernel code at <code>0x08</code>, kernel data at <code>0x10</code>, and a
+  64-bit TSS at <code>0x18</code>. The TSS's IST1 entry points at a dedicated 16 KiB
+  double-fault stack, so a double fault is delivered even when the current stack is the thing
+  that broke.
+</p>
+
+<pre><code class="language-text">bedrock&gt; (boot) OK gdt-loaded code=0x8 data=0x10 tss=0x18 double-fault-stack=0xdfece30
+</code></pre>
+
+<h2 id="idt">IDT</h2>
+
+<p>
+  A 256-entry IDT whose first 33 gates cover the 32 CPU exceptions and the timer at vector 32.
+  Every gate is an assembly stub generated for the purpose, and the stubs save XMM0&ndash;XMM15
+  because the timer fires in the middle of the inference kernels.
+</p>
+
+<div class="callout">
+  <h3>No red zone</h3>
+  <p>
+    The firmware target is built with <code>-C no-redzone</code>. On the SysV ABI a leaf
+    function may keep live data in the 128 bytes below RSP — exactly where the CPU writes an
+    interrupt frame. Host tests keep the default.
+  </p>
+</div>
+
+<h2 id="pic-and-pit">PIC and PIT</h2>
+
+<p>
+  The 8259A pair is remapped to <code>0x20</code>/<code>0x28</code> and only timer line IRQ0 is
+  unmasked. The 8254 runs channel 0 at 100 Hz.
+</p>
+
+<pre><code class="language-text">bedrock&gt; irq
+OK irq timer-vector=32 master-mask=0xfe slave-mask=0xff recovery-armed=true
+
+bedrock&gt; ticks
+OK ticks=155 millis=1550 hz=100 divisor=11932
+</code></pre>
+
+<p>
+  The divisor is <code>1193182 / 100</code> rounded to <code>11932</code>. That divisor is a
+  shade long, so the rate it actually produces truncates to 99 Hz — the test asserts 99 rather
+  than 100, because 99 is the real rate.
+</p>
+
+<h2 id="fault-recovery">Fault recovery</h2>
+
+<p>
+  Faults a malformed request can cause are reported on serial and then <strong>resumed</strong>:
+  the request that faulted is abandoned and the service keeps answering. Every other fault
+  prints a register dump and halts, because continuing would run on state the kernel can no
+  longer trust.
+</p>
+
+<table>
+  <thead><tr><th>Vector</th><th>Name</th><th>Policy</th></tr></thead>
+  <tbody>
+    <tr><td>0</td><td><code>#DE</code> divide error</td><td>Recover</td></tr>
+    <tr><td>3</td><td><code>#BP</code> breakpoint</td><td>Recover</td></tr>
+    <tr><td>4</td><td><code>#OF</code> overflow</td><td>Recover</td></tr>
+    <tr><td>5</td><td><code>#BR</code> bound range</td><td>Recover</td></tr>
+    <tr><td>6</td><td><code>#UD</code> invalid opcode</td><td>Recover</td></tr>
+    <tr><td>8</td><td><code>#DF</code> double fault</td><td><strong>Halt</strong></td></tr>
+    <tr><td>13</td><td><code>#GP</code> general protection</td><td><strong>Halt</strong></td></tr>
+    <tr><td>14</td><td><code>#PF</code> page fault</td><td><strong>Halt</strong></td></tr>
+    <tr><td>others</td><td>reserved</td><td><strong>Halt</strong></td></tr>
+  </tbody>
+</table>
+
+<h3>The recovery point</h3>
+
+<p>
+  Before a command runs, the kernel records a recovery point: the stack pointer, the
+  callee-saved registers, the flags and the address to resume at. A recovered fault restores
+  that record and continues immediately after the capture call with a non-zero result, so the
+  command loop sees "this request faulted" and moves on.
+</p>
+
+<div class="callout callout-warn">
+  <h3>Why the resume address is not on the stack</h3>
+  <p>
+    The first version left the return address on the stack, where a <code>ret</code> would
+    normally find it. It sat only eight bytes above the stack the interrupted code was using,
+    so the forty-byte frame the CPU pushes on the way into the fault handler landed exactly on
+    top of it. <strong>The fault destroyed the record of where to resume</strong>, and every
+    recovery jumped to nonsense. The address now lives in the recovery structure, and both
+    sides jump to it rather than returning through it.
+  </p>
+</div>
+
+<h3>A recovered fault, in full</h3>
+<pre><code class="language-text">bedrock&gt; fault divide
+ERR cpu-exception vector=0 name=divide-error error=0x0 rip=0xe057b3d cs=0x8 rflags=0x10246 rsp=0xe244440
+OK fault-recovered vector=0 name=divide-error action=resume saved-rsp=0xe244440 return=0xe05464f
+OK fault-recovered action=request-abandoned
+bedrock&gt;
+</code></pre>
+
+<h3>A fatal fault</h3>
+<pre><code class="language-text">bedrock&gt; fault protection
+ERR cpu-exception vector=13 name=general-protection error=0x30 rip=0xe058088 cs=0x8 rflags=0x10246 rsp=0xe244440
+FATAL cpu-fault vector=13 name=general-protection action=halt
+</code></pre>
+
+<p>
+  The error code <code>0x30</code> is the selector that caused it: a data segment load past
+  the end of the GDT.
+</p>
+
+<h2 id="fault-loop-guard">A repeating fault stops</h2>
+
+<p>
+  A fault that repeats at the same instruction with the same stack pointer is not being
+  recovered from — resuming simply runs it again. The handler counts repeats and after 32
+  halts with a diagnostic instead of spinning:
+</p>
+
+<pre><code class="language-text">ERR fault-loop rip=0xb0000 rsp=0xe244440 repeats=33 action=halt
+</code></pre>
+
+<h2 id="the-kernel-stack">The kernel stack</h2>
+
+<p>
+  Once the page tables are loaded the kernel moves onto a 256 KiB stack of its own and never
+  returns to the firmware one, carrying the remaining boot state in a structure left where it
+  was built.
+</p>
+
+<pre><code class="language-text">bedrock&gt; (boot) OK stack-switch top=0xe041000 bytes=262144
+</code></pre>
+
+<p>
+  The switch is a one-way handoff: the firmware stack is abandoned, so anything that must
+  outlive it is moved into the handoff structure first.
+</p>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

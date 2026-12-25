@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security and limits — Bedrock</title>
+<meta name="description" content="Bedrock is a research and development project. This page states plainly what it does and does not protect, so nobody has to guess. What is designed to be safe Fail closed. A fault ">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Security and limits — Bedrock">
+<meta property="og:description" content="Bedrock is a research and development project. This page states plainly what it does and does not protect, so nobody has to guess. What is designed to be safe Fail closed. A fault ">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html" class="active" aria-current="page">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Reference</span><span>/</span><span aria-current="page">Security and limits</span></nav>
+    <article class="prose">
+<h1>Security and limits</h1>
+
+<p class="lede">
+  Bedrock is a research and development project. This page states plainly what it does and
+  does not protect, so nobody has to guess.
+</p>
+
+<h2 id="what-is-protected">What is designed to be safe</h2>
+
+<ul>
+  <li><strong>Fail closed.</strong> A fault that implicates kernel state halts rather than
+      continuing on state the kernel cannot trust.</li>
+  <li><strong>Validated input.</strong> Every ACPI table is re-checked by signature, length and
+      checksum before any field is believed.</li>
+  <li><strong>Bounded polling.</strong> The controller reset and the ring polls are bounded, so a
+      dead device costs a message rather than the machine.</li>
+  <li><strong>Parsers trust nothing.</strong> A frame that is short, wrong-version, truncated or
+      declares a length past its end is rejected.</li>
+  <li><strong>No unsigned model activation.</strong> A model is validated completely before it
+      is activated; a malformed request leaves the active model unchanged.</li>
+  <li><strong>The interlock.</strong> Inference can be refused by a lock that survives until
+      reboot.</li>
+</ul>
+
+<h2 id="what-is-not-protected">What is not protected</h2>
+
+<div class="callout callout-warn">
+  <h3>The serial protocol has no authentication</h3>
+  <p>
+    Anyone who can write to COM1 or the QEMU socket can run every command, including
+    <code>load</code>. Do not expose it to a network.
+  </p>
+</div>
+
+<table>
+  <thead><tr><th>Area</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>Authentication of BRP1</td><td>None. The gateway is the only intended boundary.</td></tr>
+    <tr><td>Encryption in the kernel</td><td>None. No TLS, no IPsec.</td></tr>
+    <tr><td>Memory isolation between tasks</td><td>None — there is one address space and one task.</td></tr>
+    <tr><td>Privilege separation</td><td>None — everything runs at ring 0.</td></tr>
+    <tr><td>Secure Boot</td><td>The developer image is unsigned; it needs Secure Boot disabled or a signed build.</td></tr>
+    <tr><td>Spectre/Meltdown class mitigations</td><td>None.</td></tr>
+    <tr><td>Audited code</td><td>No. This is a development project.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="the-gateway">The gateway's posture</h2>
+
+<p>
+  The gateway is a development server, not an audited public-internet ingress.
+</p>
+
+<ul>
+  <li>TLS 1.2+, certificate validation by clients.</li>
+  <li>Mutual TLS required for any non-loopback bind.</li>
+  <li>Independently scoped random bearer tokens, compared in constant time.</li>
+  <li>Bounded concurrency, per-scope rate limits, size limits.</li>
+  <li>Chat-template delimiters rejected.</li>
+  <li>One in-flight inference.</li>
+  <li>No CORS, no prompt or command logging.</li>
+</ul>
+
+<p>
+  It has no user accounts, no token storage, no multi-tenant isolation and no automatic key
+  rotation. Rate limiting is global per scope, not per user. Deploy on a private LAN or VPN
+  with OS firewall limits.
+</p>
+
+<h2 id="model-data">Model data and privacy</h2>
+
+<ul>
+  <li>No telemetry. The kernel has no network stack it could use to send anything.</li>
+  <li>No prompt logging in the gateway.</li>
+  <li>Model weights are not committed to the repository; the Qwen checkpoint is downloaded at CI
+      time and verified by SHA-256.</li>
+  <li>Anything you place in <code>EFI/BOOT/MODELS/</code> is read at boot and stays in RAM.</li>
+</ul>
+
+<h2 id="supply-chain">Supply chain</h2>
+
+<table>
+  <thead><tr><th>Component</th><th>Origin</th><th>License</th></tr></thead>
+  <tbody>
+    <tr><td>Bedrock kernel</td><td>This repository</td><td>MIT</td></tr>
+    <tr><td>Rust crates</td><td><em>None</em> — <code>[dependencies]</code> is empty</td><td>—</td></tr>
+    <tr><td>Qwen2.5-0.5B-Instruct</td><td>Hugging Face, pinned and SHA-256 checked</td><td>Apache 2.0</td></tr>
+    <tr><td>QEMU, OVMF</td><td>Distribution packages</td><td>GPL / BSD</td></tr>
+  </tbody>
+</table>
+
+<p>
+  The empty dependency list is a security property in itself: there is no crate supply chain
+  to audit, no transitive dependency, and no build script to run.
+</p>
+
+<h2 id="reporting">Reporting a problem</h2>
+
+<p>
+  Open an issue at
+  <a href="https://github.com/muterornament/Bedrock/issues" rel="noopener">github.com/muterornament/Bedrock/issues</a>.
+  Because this is a development project with no deployed users, there is no embargo process;
+  describe the problem in the open.
+</p>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

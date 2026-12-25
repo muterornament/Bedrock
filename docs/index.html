@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bedrock — bare-metal AI server layer — Bedrock</title>
+<meta name="description" content="Bedrock is a bare-metal AI server layer in Rust: a freestanding x86-64 UEFI kernel that runs model inference directly on hardware.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Bedrock — bare-metal AI server layer — Bedrock">
+<meta property="og:description" content="Bedrock is a bare-metal AI server layer in Rust: a freestanding x86-64 UEFI kernel that runs model inference directly on hardware.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html" class="active" aria-current="page">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    
+    <article class="prose">
+
+<section class="hero">
+  <p class="eyebrow">UEFI x86-64 · Rust · no_std</p>
+  <h1>Run a language model on the metal, with no operating system underneath.</h1>
+  <p class="lede">
+    Bedrock is a <strong>bare-metal AI server layer</strong>: a freestanding Rust kernel that
+    leaves UEFI Boot Services, owns its own memory, page tables, interrupts and device
+    drivers, and answers inference requests over a serial console. There is no Linux, no
+    Python and no application runtime inside the machine.
+  </p>
+  <div class="hero-actions">
+    <a class="btn btn-primary" href="getting-started.html">Get started</a>
+    <a class="btn" href="architecture.html">Read the architecture</a>
+    <a class="btn btn-ghost" href="https://github.com/muterornament/Bedrock" rel="noopener">View on GitHub</a>
+  </div>
+</section>
+
+<div class="stat-row">
+  <div class="stat"><div class="stat-num">38</div><div class="stat-label">Rust source files</div></div>
+  <div class="stat"><div class="stat-num">11,627</div><div class="stat-label">lines of kernel code</div></div>
+  <div class="stat"><div class="stat-num">0</div><div class="stat-label">crate dependencies</div></div>
+  <div class="stat"><div class="stat-num">177</div><div class="stat-label">host unit tests</div></div>
+  <div class="stat"><div class="stat-num">18</div><div class="stat-label">boot test scripts</div></div>
+</div>
+
+<h2 id="what-it-is">What Bedrock is</h2>
+
+<p>
+  Bedrock boots from a UEFI firmware, exits Boot Services, and then does everything a small
+  operating system would do: it installs its own GDT, IDT, page tables and timer, allocates
+  physical frames and heap memory, enumerates PCIe devices through the ACPI MCFG table,
+  drives an Intel e1000 network controller through its own register-level code, and runs
+  transformer inference on the CPU.
+</p>
+
+<p>
+  It is a <em>server layer</em> rather than a general-purpose OS: there is one process, one
+  request at a time, and no scheduler yet. That is deliberate — the project's goal is to
+  shrink the distance between a model and the silicon to as little as possible, and to make
+  every byte of that path visible and testable.
+</p>
+
+<h2 id="why-it-exists">Why it exists</h2>
+
+<p>
+  A conventional inference stack puts a model behind a browser, an HTTP framework, a Python
+  runtime, a BLAS library, a Linux kernel, a bootloader and firmware. Each layer is
+  individually reasonable; together they are a large surface that can fail, be patched, or
+  be misconfigured in ways that have nothing to do with the model.
+</p>
+
+<p>
+  Bedrock asks a narrower question: <strong>what is the smallest amount of software that can
+  load weights, evaluate a transformer, and return a token?</strong> The answer here is a
+  single UEFI executable with no dynamic dependencies, and a serial line.
+</p>
+
+<h2 id="features">Main features</h2>
+
+<div class="card-grid">
+  <div class="card">
+    <h3>Freestanding kernel</h3>
+    <p>Leaves UEFI Boot Services and runs on its own GDT, IDT, page tables and timer. No
+    dynamic linker, no libc, no allocator from the host.</p>
+  </div>
+  <div class="card">
+    <h3>Its own memory system</h3>
+    <p>An intrusive free-list frame allocator, a first-fit kernel heap wired to
+    <code>GlobalAlloc</code>, and a bump allocator for contiguous device DMA memory.</p>
+  </div>
+  <div class="card">
+    <h3>Interrupts and fault recovery</h3>
+    <p>A remapped 8259A PIC, a 100 Hz 8254 timer, and an exception dispatcher that resumes
+    after faults a bad request can cause and halts on everything else.</p>
+  </div>
+  <div class="card">
+    <h3>Native PCIe and ACPI</h3>
+    <p>Walks the XSDT and MCFG, validates every table by signature, length and checksum, and
+    reads PCI configuration space through the memory-mapped ECAM window.</p>
+  </div>
+  <div class="card">
+    <h3>An e1000 network driver</h3>
+    <p>Descriptor rings, a guarded controller reset, transmit and receive paths, ARP, IPv4,
+    ICMP echo, UDP and a TCP state machine — all written from the datasheet.</p>
+  </div>
+  <div class="card">
+    <h3>A native transformer</h3>
+    <p>RMSNorm, grouped-query attention, rotary embeddings, a KV cache, SiLU gated FFN and a
+    tied output head for the Qwen2.5-0.5B-Instruct architecture.</p>
+  </div>
+</div>
+
+<h2 id="architecture-at-a-glance">Architecture at a glance</h2>
+
+<p>
+  The kernel is layered bottom-up. Click a layer to see what it does. Each layer only knows
+  about the one below it.
+</p>
+
+<div class="diagram" id="arch-diagram">
+  <div class="diagram-stack">
+    <button class="dnode dnode-accent" data-detail="brp1" type="button">
+      <span class="dnode-title">BRP1 serial service</span>
+      <span class="dnode-sub">text commands in, one OK/ERR line out</span>
+    </button>
+    <button class="dnode" data-detail="models" type="button">
+      <span class="dnode-title">Model runtime</span>
+      <span class="dnode-sub">BRM1 classifier · BRQ1 Qwen transformer</span>
+    </button>
+    <button class="dnode" data-detail="net" type="button">
+      <span class="dnode-title">Network stack</span>
+      <span class="dnode-sub">ARP · IPv4 · ICMP · UDP · TCP · sockets</span>
+    </button>
+    <button class="dnode" data-detail="devices" type="button">
+      <span class="dnode-title">Devices</span>
+      <span class="dnode-sub">PCIe ECAM · e1000 · ACPI · uncached MMIO</span>
+    </button>
+    <button class="dnode" data-detail="kernel" type="button">
+      <span class="dnode-title">Kernel core</span>
+      <span class="dnode-sub">GDT/IDT · timer · faults · frames · heap · paging</span>
+    </button>
+    <button class="dnode dnode-muted" data-detail="firmware" type="button">
+      <span class="dnode-title">UEFI firmware</span>
+      <span class="dnode-sub">loads BOOTX64.EFI, then is left behind</span>
+    </button>
+  </div>
+  <div class="diagram-detail" id="arch-detail" aria-live="polite">
+    <p class="diagram-hint">Select a layer to see what it owns.</p>
+  </div>
+
+  <div hidden>
+    <div data-for="brp1">
+      <h4>BRP1 serial service</h4>
+      <p>One line of ASCII in, one <code>OK</code> or <code>ERR</code> line out. The
+      command loop in <code>main.rs</code> parses the line, checks the safety interlock,
+      dispatches to a subsystem, and formats the reply.</p>
+      <p>No authentication, no encryption. This is the only interface the kernel has.</p>
+    </div>
+    <div data-for="models">
+      <h4>Model runtime</h4>
+      <p>The built-in <code>BRM1</code> classifier (a tiny dense network) and the
+      <code>BRQ1</code> Qwen2.5-0.5B transformer path. Weights arrive over QEMU
+      <code>fw_cfg</code> DMA or from the boot volume catalog.</p>
+    </div>
+    <div data-for="net">
+      <h4>Network stack</h4>
+      <p>Ethernet frame classification, ARP with a neighbour table, IPv4 with checksums and
+      ICMP echo, UDP with a pseudo-header checksum, a TCP state machine, and an endpoint
+      table that matches a datagram to a socket.</p>
+    </div>
+    <div data-for="devices">
+      <h4>Devices</h4>
+      <p>PCIe configuration space read through the ACPI MCFG window, the e1000 register
+      driver with its descriptor rings, ACPI table parsing, and uncached page-table entries
+      for every device window.</p>
+    </div>
+    <div data-for="kernel">
+      <h4>Kernel core</h4>
+      <p>The GDT, IDT, TSS and exception dispatcher; the 8259A PIC and 8254 timer; the frame
+      allocator, the heap, the DMA pool; and the page tables with the guard page under the
+      256 KiB kernel stack.</p>
+    </div>
+    <div data-for="firmware">
+      <h4>UEFI firmware</h4>
+      <p>Loads <code>BOOTX64.EFI</code>, provides the memory map, the PCI inventory and the
+      GOP framebuffer, and is then left behind by <code>ExitBootServices</code>.</p>
+    </div>
+  </div>
+</div>
+
+<h2 id="quick-start">Quick start</h2>
+
+<p>You need a Rust toolchain, QEMU and OVMF firmware. Nothing else — the crate has no dependencies.</p>
+
+<pre><code class="language-sh"># 1. install the target and the emulator
+rustup target add x86_64-unknown-uefi
+# Debian/Ubuntu: sudo apt install qemu-system-x86 ovmf mtools dosfstools
+
+# 2. build and boot, with a serial console
+bash scripts/run.sh
+
+# 3. in the QEMU window, type at the bedrock&gt; prompt
+infer -128 127
+</code></pre>
+
+<p>
+  The full walkthrough, including the boot USB image and the model catalog, is in
+  <a href="getting-started.html">Build and run</a>.
+</p>
+
+<h2 id="usage-examples">Usage examples</h2>
+
+<p>Everything the kernel can do is reachable from one line-based serial protocol.</p>
+
+<pre><code class="language-text">bedrock&gt; info
+OK cpu=GenuineIntel uefi-memory-bytes=214921216 regions=10
+
+bedrock&gt; infer -128 127
+OK class=1 scores=1,2
+
+bedrock&gt; pci
+OK pci-device address=00:02.0 vendor=0x8086 device=0x100e class=02/00 interface=00
+
+bedrock&gt; frames
+OK frames total=52471 used=11 free=52460 total_bytes=214921216 free_bytes=214876160
+</code></pre>
+
+<h2 id="technology-stack">Technology stack</h2>
+
+<table>
+  <thead><tr><th>Concern</th><th>Choice</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>Language</td><td>Rust 2021, <code>#![no_std]</code></td><td>No runtime, no libc, no dependencies.</td></tr>
+    <tr><td>Target</td><td><code>x86_64-unknown-uefi</code></td><td>A PE/COFF executable the firmware can load directly.</td></tr>
+    <tr><td>Firmware</td><td>UEFI 2.x</td><td>Gives a framebuffer, a memory map and ACPI tables before handoff.</td></tr>
+    <tr><td>Emulator</td><td>QEMU q35 + OVMF</td><td>The only machine the tests boot; real hardware is untested.</td></tr>
+    <tr><td>Transport</td><td>COM1 serial, 115200 8N1</td><td>Works on every x86 machine without a driver.</td></tr>
+    <tr><td>Host tooling</td><td>Python 3, standard library only</td><td>Test harnesses, the gateway and the model converter.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="documentation-map">Where to read next</h2>
+
+<div class="card-grid">
+  <a class="card card-link" href="getting-started.html">
+    <h3>Build and run</h3>
+    <p>Toolchain, QEMU, the boot image and the model catalog.</p>
+  </a>
+  <a class="card card-link" href="architecture.html">
+    <h3>Architecture</h3>
+    <p>Boot sequence, module map and how a request flows through the kernel.</p>
+  </a>
+  <a class="card card-link" href="memory.html">
+    <h3>Memory and paging</h3>
+    <p>Frame allocator, heap, identity map, guard page and the kernel stack.</p>
+  </a>
+  <a class="card card-link" href="networking.html">
+    <h3>Networking</h3>
+    <p>The e1000 driver, ARP, IPv4, ICMP, UDP and the TCP state machine.</p>
+  </a>
+  <a class="card card-link" href="testing.html">
+    <h3>Testing and CI</h3>
+    <p>177 host unit tests, 18 boot scripts and the three GitHub Actions jobs.</p>
+  </a>
+  <a class="card card-link" href="contributing.html">
+    <h3>Contributing</h3>
+    <p>Environment, conventions, and the rules this codebase holds itself to.</p>
+  </a>
+</div>
+
+<h2 id="contributing">Contributing</h2>
+
+<p>
+  Contributions are welcome. Read <a href="contributing.html">Contributing</a> first: it
+  explains the one rule that matters most here — <strong>nothing is claimed until it has
+  been observed</strong>. Every subsystem in this repository has either a host unit test, a
+  boot test that runs in QEMU, or an explicit note saying it is not finished yet.
+</p>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

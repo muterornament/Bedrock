@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wire protocol — Bedrock</title>
+<meta name="description" content="BRP1 is the serial service protocol. BRM1 is the classifier model format. Both are line oriented and both are described completely here. Transport Port COM1 (I/O 0x3f8 ) Settings 1">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Wire protocol — Bedrock">
+<meta property="og:description" content="BRP1 is the serial service protocol. BRM1 is the classifier model format. Both are line oriented and both are described completely here. Transport Port COM1 (I/O 0x3f8 ) Settings 1">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html" class="active" aria-current="page">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Getting started</span><span>/</span><span aria-current="page">Wire protocol</span></nav>
+    <article class="prose">
+<h1>Wire protocol</h1>
+
+<p class="lede">
+  BRP1 is the serial service protocol. BRM1 is the classifier model format. Both are line
+  oriented and both are described completely here.
+</p>
+
+<h2 id="transport">Transport</h2>
+
+<table>
+  <tbody>
+    <tr><th>Port</th><td>COM1 (I/O <code>0x3f8</code>)</td></tr>
+    <tr><th>Settings</th><td>115200 baud, 8 data bits, no parity, 1 stop bit</td></tr>
+    <tr><th>Mode</th><td>Polled — the kernel reads the data register directly</td></tr>
+    <tr><th>Bridge</th><td>The QEMU socket bridge passes the byte stream through unchanged</td></tr>
+  </tbody>
+</table>
+
+<h2 id="framing">Framing</h2>
+
+<ol>
+  <li>The server prints startup diagnostics and then the prompt <code>bedrock&gt;</code>.</li>
+  <li>The client sends one ASCII command ending in LF, CR or CRLF.</li>
+  <li>The client waits for the next prompt before sending another command.</li>
+  <li>Responses are one line: <code>OK</code> or <code>ERR</code>, then details.</li>
+  <li>Empty lines produce only the prompt.</li>
+  <li>Request characters are not echoed.</li>
+</ol>
+
+<h3>Limits</h3>
+<ul>
+  <li>Maximum request line: <code>5 + MAX_MODEL_BYTES * 2</code> bytes, excluding the terminator.</li>
+  <li>An overlong line is discarded through the next terminator; it is not truncated and acted on.</li>
+  <li>One request is in flight at a time.</li>
+</ul>
+
+<h2 id="requests">Requests</h2>
+
+<p>
+  The command surface is documented in <a href="commands.html">Serial commands</a>. The two
+  that carry data are worth showing in full.
+</p>
+
+<h3><code>infer</code> — one classification</h3>
+<pre><code class="language-text">infer -128 127
+</code></pre>
+<p>
+  One decimal integer per model input, each in the range &minus;128 to 127. The reply is
+  <code>OK class=N scores=a,b,c</code> where the scores are the raw output accumulators and
+  the class is the lowest index with the maximum score.
+</p>
+
+<h3><code>load</code> — replace the active model</h3>
+<pre><code class="language-text">load 42524d3100010002...
+</code></pre>
+<p>
+  The argument is the complete model binary, hex encoded. The kernel decodes it, validates the
+  whole binary before trusting any of it, and only then activates it. A malformed or oversized
+  request leaves the active model unchanged.
+</p>
+
+<h2 id="brm1">The BRM1 classifier format</h2>
+
+<p>
+  BRM1 is a tiny dense network described in a single binary. It is the format the built-in
+  default model uses and the one <code>models/xor.json</code> is converted from.
+</p>
+
+<table>
+  <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>magic</td><td><code>BRM1</code></td></tr>
+    <tr><td>inputs</td><td>Number of input values</td></tr>
+    <tr><td>hidden</td><td>Hidden layer width</td></tr>
+    <tr><td>outputs</td><td>Number of classes</td></tr>
+    <tr><td>weights, biases</td><td>Hidden and output layers, stored in order</td></tr>
+  </tbody>
+</table>
+
+<p>
+  The default model is a 2&ndash;2&ndash;2 XOR classifier. Its weights are in
+  <code>models/xor.json</code> and <code>scripts/model.py</code> converts that JSON into BRM1.
+</p>
+
+<pre><code class="language-json">{
+  "inputs": 2,
+  "hidden": { "weights": [[1, -1], [-1, 1]], "biases": [0, 0] },
+  "output": { "weights": [[0, 0], [2, 2]], "biases": [1, 0] }
+}
+</code></pre>
+
+<h2 id="brq1">The BRQ1 language-model format</h2>
+
+<p>
+  BRQ1 carries a Qwen2.5-0.5B-Instruct checkpoint converted to per-row symmetric int8. The
+  converter is <code>scripts/prepare_qwen.py</code>; the consumer is <code>src/qwen.rs</code>.
+  See <a href="models.html">Models</a>.
+</p>
+
+<h2 id="error-taxonomy">Error taxonomy</h2>
+
+<table>
+  <thead><tr><th>Class</th><th>Examples</th><th>Effect on state</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Malformed request</td>
+      <td><code>ERR request input-count</code>, <code>ERR request frame-count</code></td>
+      <td>None — the active model is untouched.</td>
+    </tr>
+    <tr>
+      <td>Refused by policy</td>
+      <td><code>ERR safety-locked</code></td>
+      <td>None — inference simply does not run.</td>
+    </tr>
+    <tr>
+      <td>Model problem</td>
+      <td><code>ERR model-unavailable state=invalid</code></td>
+      <td>The previous model stays active.</td>
+    </tr>
+    <tr>
+      <td>Recoverable fault</td>
+      <td><code>OK fault-recovered action=request-abandoned</code></td>
+      <td>The request is abandoned; the service continues.</td>
+    </tr>
+    <tr>
+      <td>Fatal fault</td>
+      <td><code>FATAL cpu-fault action=halt</code></td>
+      <td>The machine stops with a register dump.</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <h3>This protocol is not authenticated</h3>
+  <p>
+    BRP1 has no authentication, no encryption and no access control. Anyone who can write to
+    the serial line or the QEMU socket can run every command. Do not expose it to a network.
+    If you need a network-facing interface, put the gateway in front of it — see
+    <a href="api.html">HTTPS gateway API</a>.
+  </p>
+</div>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

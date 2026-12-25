@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing — Bedrock</title>
+<meta name="description" content="This project has one overriding rule: nothing is claimed until it has been observed. Everything below follows from it. Development environment Repository layout The rule Claim only">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Contributing — Bedrock">
+<meta property="og:description" content="This project has one overriding rule: nothing is claimed until it has been observed. Everything below follows from it. Development environment Repository layout The rule Claim only">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html" class="active" aria-current="page">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Project</span><span>/</span><span aria-current="page">Contributing</span></nav>
+    <article class="prose">
+<h1>Contributing</h1>
+
+<p class="lede">
+  This project has one overriding rule: <strong>nothing is claimed until it has been
+  observed.</strong> Everything below follows from it.
+</p>
+
+<h2 id="environment">Development environment</h2>
+
+<pre><code class="language-sh">git clone https://github.com/muterornament/Bedrock.git
+cd Bedrock
+
+rustup target add x86_64-unknown-uefi
+# qemu-system-x86_64 and OVMF are needed for the boot tests
+
+cargo test --lib --target x86_64-unknown-linux-gnu   # 177 host tests
+bash scripts/run.sh                                   # boot it in QEMU
+python3 tests/check_references.py                     # the reference gate
+</code></pre>
+
+<h2 id="repository-layout">Repository layout</h2>
+
+<pre><code class="language-text">src/            the kernel: 38 Rust files, one binary and one library
+  main.rs       UEFI entry, boot orchestration, the command loop
+  lib.rs        the 24 modules shared with the host test build
+  *.rs          one subsystem per file
+tests/          18 Python scripts: boot tests, the reference gate, gateway tests
+scripts/        run.sh, build_usb.sh, the gateway, the client, the model converter
+models/         xor.json, threshold.json — sample classifier descriptions
+docs/           this documentation website
+*.md            the original design notes, one per subsystem
+.github/        CI workflows
+</code></pre>
+
+<h2 id="the-rule">The rule</h2>
+
+<div class="callout">
+  <h3>Claim only what you have run</h3>
+  <p>
+    If a subsystem has no test, say so in the docs. If a command is not implemented, do not
+    list it. If a boot test is skipped, do not report it as passing. The README says "still
+    outstanding: the NIC driver" in three places for exactly this reason — each one was true
+    when it was written and was updated when it stopped being true.
+  </p>
+</div>
+
+<h2 id="coding-standards">Coding standards</h2>
+
+<ul>
+  <li><strong>No dependencies.</strong> <code>[dependencies]</code> is empty and should stay
+  that way. The kernel is <code>no_std</code> and builds with no crates.</li>
+  <li><strong>Pure logic in the library.</strong> If a function does not touch a register, it
+  belongs in a module under <code>src/lib.rs</code> with a <code>#[test]</code> beside it.</li>
+  <li><strong>Register access stays in the driver.</strong> Ring arithmetic, checksums and state
+  machines are data, not MMIO.</li>
+  <li><strong>Every allocation is bounded.</strong> A poll has a limit; a request that cannot be
+  met is refused, not truncated.</li>
+  <li><strong>Fail closed.</strong> If the state is unknown, stop.</li>
+  <li><strong>Comment the why.</strong> The code says what; the comment should say why it is
+  that way — especially when a simpler version was wrong.</li>
+</ul>
+
+<h2 id="commit-conventions">Commit conventions</h2>
+
+<p>
+  Commits are written in the imperative mood, with a subject line that fits in about 70
+  characters and a body that explains the problem. A good body answers: what was wrong, what
+  the evidence was, and what the change does about it.
+</p>
+
+<pre><code class="language-text">Keep the resume address out of reach of the fault frame
+
+The diagnostics said return=0x10 where a code address belonged, and the reason
+is structural: the recovery point's saved stack pointer sits only eight bytes
+above the stack the interrupted code was using, so the forty-byte frame the CPU
+pushes on the way into the fault handler lands exactly on top of the saved
+return address.
+
+The return address is now stored in the RecoveryPoint rather than left on the
+stack, and both sides jump to it rather than returning through it.
+</code></pre>
+
+<h2 id="branching">Branching and pull requests</h2>
+
+<ol>
+  <li>Branch from <code>main</code>.</li>
+  <li>Make one focused change. A feature and a refactor in the same pull request are two pull
+  requests.</li>
+  <li>Add the test that would fail without your change.</li>
+  <li>Run the reference gate and the host tests before pushing.</li>
+  <li>Open the pull request with what you ran and what you observed.</li>
+</ol>
+
+<h2 id="review">Code review</h2>
+
+<p>A reviewer asks three questions, in order:</p>
+
+<ol>
+  <li><strong>Is it tested?</strong> A host test, a boot test, or an explicit note saying why
+  neither is possible.</li>
+  <li><strong>Is it bounded?</strong> Every loop has a limit, every allocation has a check,
+  every parser rejects rather than overruns.</li>
+  <li><strong>Does the documentation still match?</strong> If the change makes a sentence in
+  <code>README.md</code> or <code>docs/</code> false, fix the sentence in the same change.</li>
+</ol>
+
+<h2 id="reporting-issues">Reporting an issue</h2>
+
+<p>
+  Include the boot transcript. Every subsystem prints an <code>OK</code> line as it comes up,
+  so the last line before the failure is usually the answer.
+</p>
+
+<pre><code class="language-text">What you did:
+  bash scripts/run.sh with BEDROCK_NIC=e1000
+
+What you expected:
+  OK arp-reply ...
+
+What happened:
+  ERR arp-timeout polls=20000 frames-seen=0 receive-head=0
+</code></pre>
+
+<h2 id="documentation">Documentation contributions</h2>
+
+<p>
+  The documentation site lives in <code>docs/</code> and is generated by
+  <code>docs/_tools/build_site.py</code> from <code>docs/_tools/content.py</code>. Edit the
+  content, run the generator, and check the output. See
+  <a href="maintenance.html">Documentation maintenance</a>.
+</p>
+
+<h2 id="what-to-work-on">What to work on</h2>
+
+<table>
+  <thead><tr><th>Area</th><th>State</th></tr></thead>
+  <tbody>
+    <tr><td>Scheduler</td><td>Not started — one core, one request at a time</td></tr>
+    <tr><td>Live TCP</td><td>Retransmission, TIME-WAIT timer, receive buffering</td></tr>
+    <tr><td>ARP reply</td><td>Request leaves, nothing returns — needs a packet-level look</td></tr>
+    <tr><td>Persistent storage</td><td>Model I/O is fw_cfg or a firmware-readable volume</td></tr>
+    <tr><td>Real hardware</td><td>Never tested outside QEMU</td></tr>
+    <tr><td>GPU compute</td><td>Not started — GOP gives a framebuffer, not a queue</td></tr>
+  </tbody>
+</table>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

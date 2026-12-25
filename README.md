@@ -8,6 +8,23 @@ Stage 0 was a UEFI hello-world. Stage 1 is a small, freestanding x86-64 inferenc
 service: it leaves UEFI Boot Services, reports CPU and memory information, and
 runs inference requests on the CPU through a polled serial transport.
 
+## Documentation
+
+A complete documentation website is in [`docs/index.html`](docs/index.html) — open it
+in a browser, or publish the `docs/` directory with any static host. It covers the
+architecture, every subsystem, the serial command reference, the wire protocol, the
+HTTPS gateway, testing, and contribution.
+
+The pages are generated from `docs/_tools/content.py`:
+
+```sh
+python3 docs/_tools/build_site.py     # rebuild the site
+python3 docs/_tools/verify_site.py    # check links, anchors and structure
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, the coding
+standards and the rules this codebase holds itself to.
+
 ## Bring your own model
 
 Copy model files to `EFI/BOOT/MODELS/` on the writable boot volume. Bedrock

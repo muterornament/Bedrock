@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Models — Bedrock</title>
+<meta name="description" content="Bedrock does not embed a language model in the firmware. It boots with a tiny built-in classifier, discovers model files on the boot volume, and lets you choose one. What ships in ">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Models — Bedrock">
+<meta property="og:description" content="Bedrock does not embed a language model in the firmware. It boots with a tiny built-in classifier, discovers model files on the boot volume, and lets you choose one. What ships in ">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html" class="active" aria-current="page">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Subsystems</span><span>/</span><span aria-current="page">Models</span></nav>
+    <article class="prose">
+<h1>Models</h1>
+
+<p class="lede">
+  Bedrock does not embed a language model in the firmware. It boots with a tiny built-in
+  classifier, discovers model files on the boot volume, and lets you choose one.
+</p>
+
+<h2 id="what-ships">What ships in the image</h2>
+
+<p>
+  The executable starts with a built-in 2&ndash;2&ndash;2 XOR classifier and nothing else. It
+  runs without any model file on disk at all. The Qwen download in CI is a regression fixture,
+  not a firmware requirement.
+</p>
+
+<pre><code class="language-text">bedrock&gt; model
+OK model=default inputs=2 hidden=2 outputs=2
+
+bedrock&gt; infer -128 127
+OK class=1 scores=1,2
+</code></pre>
+
+<h2 id="formats">Model formats</h2>
+
+<table>
+  <thead><tr><th>Format</th><th>What it is</th><th>Where it is handled</th></tr></thead>
+  <tbody>
+    <tr><td><code>BRM1</code></td><td>A small dense classifier (weights and biases, fixed layers)</td><td><code>src/model.rs</code></td></tr>
+    <tr><td><code>BRQ1</code></td><td>Qwen2.5-0.5B-Instruct, per-row symmetric int8</td><td><code>src/qwen.rs</code></td></tr>
+    <tr><td>others</td><td>Reported as unsupported, not silently ignored</td><td>Catalog discovery</td></tr>
+  </tbody>
+</table>
+
+<h2 id="discovery">Discovery and selection</h2>
+
+<p>
+  On a writable UEFI boot volume, place the executable and model files here:
+</p>
+
+<pre><code class="language-text">EFI/
+  BOOT/
+    BOOTX64.EFI
+    MODELS/
+      classifier.brm
+      my-model.brq
+      another-model.gguf
+</code></pre>
+
+<pre><code class="language-text">bedrock&gt; models
+OK models count=2 truncated=false active=None
+OK model-entry index=0 name=classifier.brm format=BRM1 size=...
+
+bedrock&gt; use 0
+OK model-selected index=0 name=classifier.brm
+</code></pre>
+
+<p>
+  A file that is not a format Bedrock understands is reported as unsupported rather than
+  ignored, so a typo in a filename is visible.
+</p>
+
+<h2 id="the-qwen-path">The Qwen transformer path</h2>
+
+<p>
+  Bedrock has a fixed-architecture native path for the pinned
+  <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" rel="noopener">Qwen2.5-0.5B-Instruct</a>
+  checkpoint (about 0.49 billion parameters, Apache 2.0). The original checkpoint is downloaded
+  by the CI runner and checked against SHA-256 before conversion; it is not committed to Git.
+</p>
+
+<h3>Execution boundary</h3>
+
+<table>
+  <thead><tr><th>Host (Python)</th><th>Guest (Bedrock, bare metal)</th></tr></thead>
+  <tbody>
+    <tr><td>Downloads the checkpoint</td><td>Reserves model RAM</td></tr>
+    <tr><td>Converts weights to BRQ1</td><td>Transfers weights via QEMU fw_cfg DMA</td></tr>
+    <tr><td>Applies the chat template and tokenizer</td><td>Exits Boot Services</td></tr>
+    <tr><td>Decodes returned token IDs</td><td>Evaluates the 24-layer transformer</td></tr>
+  </tbody>
+</table>
+
+<p>
+  The host does <strong>not</strong> run a transformer, call an API, or produce response tokens.
+  All generation happens in the kernel.
+</p>
+
+<h3>What the kernel implements</h3>
+
+<ul>
+  <li>RMSNorm</li>
+  <li>Grouped-query attention with a per-layer KV cache</li>
+  <li>Rotary position embeddings</li>
+  <li>SiLU gated feed-forward network</li>
+  <li>The tied output head and greedy next-token selection</li>
+  <li>SSE2 integer dot products</li>
+</ul>
+
+<h3>Limits</h3>
+<ul>
+  <li>CPU only, and restricted to this exact architecture.</li>
+  <li>The tokenizer is host-side; the kernel sees token IDs.</li>
+  <li>Context is 64 tokens total.</li>
+  <li>One request executes at a time.</li>
+  <li>Weights use simple per-row symmetric int8 quantization.</li>
+  <li>The DMA loader is specific to QEMU's firmware configuration interface; real-hardware model I/O is unimplemented.</li>
+</ul>
+
+<h2 id="converting-a-classifier">Converting your own classifier</h2>
+
+<pre><code class="language-sh">python3 scripts/model.py models/xor.json model.brm
+</code></pre>
+
+<p>
+  <code>scripts/model.py</code> reads the JSON description and writes the BRM1 binary that
+  <code>load &lt;hex&gt;</code> accepts.
+</p>
+
+<h2 id="safety-interlock">The fail-closed interlock</h2>
+
+<p>
+  Inference passes through an interlock that can refuse to run. It fails closed: if the state
+  is unknown, inference does not happen.
+</p>
+
+<pre><code class="language-text">bedrock&gt; safety
+OK safety ready=true locked=false
+
+bedrock&gt; safety stop
+OK safety-locked reason=OperatorStop
+
+bedrock&gt; infer -128 127
+ERR safety-locked reason=OperatorStop
+</code></pre>
+
+<p>
+  The lock survives until reboot. It is a deliberate stop, not a temporary pause.
+</p>
+
+<h2 id="licensing">Licensing of model data</h2>
+
+<table>
+  <thead><tr><th>Artifact</th><th>License</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>Bedrock source</td><td>MIT</td><td>See <code>LICENSE</code>.</td></tr>
+    <tr><td>Qwen2.5-0.5B-Instruct weights</td><td>Apache 2.0</td><td>Downloaded at CI time, not redistributed in Git.</td></tr>
+    <tr><td>The built-in XOR model</td><td>MIT</td><td>Part of this repository.</td></tr>
+  </tbody>
+</table>
+
+<p>
+  Model weights are not source code and are not covered by the repository's MIT license. If
+  you redistribute a converted model, carry its original license with it.
+</p>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

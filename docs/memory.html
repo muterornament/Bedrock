@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory and paging — Bedrock</title>
+<meta name="description" content="Bedrock owns all of memory after ExitBootServices. This page describes the four allocators, the page tables, and the one unmapped page in the whole address space. The four allocato">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Memory and paging — Bedrock">
+<meta property="og:description" content="Bedrock owns all of memory after ExitBootServices. This page describes the four allocators, the page tables, and the one unmapped page in the whole address space. The four allocato">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html" class="active" aria-current="page">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Subsystems</span><span>/</span><span aria-current="page">Memory and paging</span></nav>
+    <article class="prose">
+<h1>Memory and paging</h1>
+
+<p class="lede">
+  Bedrock owns all of memory after ExitBootServices. This page describes the four
+  allocators, the page tables, and the one unmapped page in the whole address space.
+</p>
+
+<h2 id="the-four-allocators">The four allocators</h2>
+
+<table>
+  <thead><tr><th>Allocator</th><th>Unit</th><th>Lifetime</th><th>Used for</th></tr></thead>
+  <tbody>
+    <tr><td><code>page::FrameAllocator</code></td><td>4 KiB frame</td><td>Freed and reused</td><td>Page tables, general memory</td></tr>
+    <tr><td><code>heap::Heap</code></td><td>Variable block</td><td>Freed and reused</td><td><code>Vec</code>, <code>Box</code>, everything via <code>GlobalAlloc</code></td></tr>
+    <tr><td><code>dma::Pool</code></td><td>Contiguous block</td><td>Never freed</td><td>NIC descriptor rings and buffers</td></tr>
+    <tr><td><code>kstack</code></td><td>One static area</td><td>Static</td><td>The kernel stack and its guard page</td></tr>
+  </tbody>
+</table>
+
+<p>
+  Each one exists because the one above it cannot do the job. A frame list cannot promise a
+  contiguous range, which the heap needs; a heap cannot promise physical contiguity, which a
+  device needs; and a device never frees, which makes a bump pointer the right answer rather
+  than a compromise.
+</p>
+
+<h2 id="frames">Frames: an intrusive free list</h2>
+
+<p>
+  Frames are tracked by an intrusive free list: each free frame's first eight bytes hold the
+  address of the next free frame. There is no bitmap, no side table and no bootstrap
+  allocation of its own — the allocator needs no memory to manage memory.
+</p>
+
+<pre><code class="language-text">free list:  head ──▶ frame A ──▶ frame B ──▶ 0
+                     [next = B]  [next = 0]
+</code></pre>
+
+<ul>
+  <li><code>allocate</code> clears a frame before returning it, so a caller never sees stale data.</li>
+  <li><code>release</code> rejects an address it could not have issued.</li>
+  <li>Frame zero is the empty-list sentinel and is never handed out. A region that begins at address zero is refused outright, because the frames after it are just as suspect as the first.</li>
+</ul>
+
+<pre><code class="language-text">bedrock&gt; frames
+OK frames total=52471 used=11 free=52460 total_bytes=214921216 free_bytes=214876160
+</code></pre>
+
+<p>
+  The 11 frames in use at boot are the page tables. Everything else is free.
+</p>
+
+<h2 id="the-heap">The heap: first fit with merging</h2>
+
+<p>
+  The heap needs one contiguous range, which a frame list cannot promise. A quarter of the
+  largest conventional region is carved out up front — between 64 KiB and 1 MiB — and its
+  remainder goes to the frame allocator instead.
+</p>
+
+<p>
+  It is a first-fit free list with a 16-byte header before every payload and address-ordered
+  insertion, so freeing merges neighbours. <code>alloc</code> is wired to it through a
+  <code>GlobalAlloc</code>, which is what makes <code>Vec</code> and <code>Box</code> available
+  to the kernel.
+</p>
+
+<pre><code class="language-text">bedrock&gt; heap
+OK heap ready=true bytes=1048576 allocated=0 available=1048576 peak=0 blocks=1
+
+bedrock&gt; alloc 4096
+OK allocated=0-&gt;4128-&gt;0
+</code></pre>
+
+<h2 id="paging">Paging: identity map of the low 8 GiB</h2>
+
+<p>
+  The kernel builds and loads its own page tables: a flat identity map of the low 8 GiB using
+  2 MiB pages, then one 2 MiB region split down to 4 KiB pages so a single page can be left
+  absent.
+</p>
+
+<p>
+  Identity mapping is deliberate. The image, the heap, the frame pool, the model and the
+  framebuffer all sit below 8 GiB, so loading CR3 cannot invalidate a pointer the kernel
+  already holds.
+</p>
+
+<pre><code class="language-text">PML4 ──▶ PDPT ──▶ PD ──▶ 2 MiB page   (identity)
+                    └──▶ PT ──▶ 4 KiB page  (the split region)
+                              └──▶ guard page: absent
+</code></pre>
+
+<div class="callout">
+  <h3>Checked before it is loaded</h3>
+  <p>
+    Before CR3 is touched, the new tables are walked and checked: every address the kernel
+    needs must map to itself, and the guard must map to nothing. This runs while the firmware
+    tables are still active, so a mapping mistake is reported and the old tables stay loaded.
+    The kernel loses its own page tables rather than the boot.
+  </p>
+</div>
+
+<pre><code class="language-text">bedrock&gt; paging
+OK paging-tables windows=8 identity_bytes=8589934592 guard=0xe000000 checked=7
+OK paging-enabled cr3=0xfe6c000
+</code></pre>
+
+<h2 id="guard-page">The guard page</h2>
+
+<p>
+  The kernel stack lives in a static area with a whole page reserved below it. Because the
+  guard is a field of the same object, clearing its page-table entry cannot unmap anything
+  else. An overflow faults instead of quietly overwriting whatever the linker put next.
+</p>
+
+<div class="callout callout-warn">
+  <h3>It has already done its job once</h3>
+  <p>
+    During development the stack was 32 KiB while the request loop kept about 35 KiB of model
+    buffers on it. The first boot on the kernel's own stack double-faulted, and the fault
+    frame showed the stack pointer <strong>184 bytes into the guard page</strong>. Without the
+    guard that would have been a silent overwrite of adjacent kernel data. The stack is now
+    256 KiB.
+  </p>
+</div>
+
+<h2 id="uncached-device-windows">Uncached device windows</h2>
+
+<p>
+  Device registers must not be cached. A cached read returns stale status and a cached write
+  can be coalesced or dropped, so a NIC driven through cacheable pages appears to hang rather
+  than fail.
+</p>
+
+<p>
+  The pages covering each device window are adjusted in place: the entry keeps its identity
+  address and gains the write-through and cache-disable bits. Windows are widened to the
+  enclosing 2 MiB page, so the caller must only pass device memory and never RAM. Every window
+  comes from the ACPI tables or the firmware graphics protocol.
+</p>
+
+<pre><code class="language-text">bedrock&gt; mmio
+OK mmio windows=4 pages=132 flushed=true
+OK mmio window base=0xfee00000 bytes=4096 uncached=true
+OK mmio window base=0xfec00000 bytes=4096 uncached=true
+OK mmio window base=0xe0000000 bytes=268435456 uncached=true
+OK mmio window base=0x80000000 bytes=4096000 uncached=true
+</code></pre>
+
+<h2 id="the-dma-pool">The DMA pool: a bump pointer</h2>
+
+<p>
+  A NIC does not read its descriptor rings through the CPU's page tables — it walks them by
+  physical address. The rings and their buffers must be contiguous in physical memory, and the
+  frame allocator cannot promise that.
+</p>
+
+<p>
+  A contiguous region is carved at boot, after the heap, and handed out front to back by a
+  bump pointer. Everything taken from it lives as long as the kernel does, so there is nothing
+  to free, no free list and no coalescing. Requests are refused, not truncated, when the pool
+  cannot meet them, and a refusal does not consume the space it would have used.
+</p>
+
+<pre><code class="language-text">bedrock&gt; dma
+OK dma ready=true base=0x1880000 bytes=262144 used=...
+</code></pre>
+
+<h2 id="invariants">The invariants the tests hold</h2>
+
+<ul>
+  <li>Every frame handed out is aligned, distinct, cleared, and inside the pool.</li>
+  <li>The pool returns to full size after a self-test.</li>
+  <li>The heap accounts for every byte after real allocations.</li>
+  <li>An over-large request is refused rather than halting.</li>
+  <li>A region beginning at address zero is refused without touching it.</li>
+  <li>Every address the kernel needs maps to itself; the guard maps to nothing.</li>
+</ul>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

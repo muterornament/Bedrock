@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing and CI — Bedrock</title>
+<meta name="description" content="Nothing in this repository is claimed until it has been observed. That takes three forms: 177 host unit tests, 18 Python scripts that boot the image in QEMU, and three GitHub Actio">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Testing and CI — Bedrock">
+<meta property="og:description" content="Nothing in this repository is claimed until it has been observed. That takes three forms: 177 host unit tests, 18 Python scripts that boot the image in QEMU, and three GitHub Actio">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html" class="active" aria-current="page">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Reference</span><span>/</span><span aria-current="page">Testing and CI</span></nav>
+    <article class="prose">
+<h1>Testing and CI</h1>
+
+<p class="lede">
+  Nothing in this repository is claimed until it has been observed. That takes three forms:
+  177 host unit tests, 18 Python scripts that boot the image in QEMU, and three GitHub Actions
+  jobs that run both.
+</p>
+
+<h2 id="the-three-layers">The three layers</h2>
+
+<table>
+  <thead><tr><th>Layer</th><th>What it catches</th><th>Where</th></tr></thead>
+  <tbody>
+    <tr><td>Host unit tests</td><td>Pure logic: rings, checksums, the state machine, the heap</td><td><code>cargo test --lib</code></td></tr>
+    <tr><td>Boot tests</td><td>The same contracts, on the real image, in QEMU</td><td><code>tests/*_boot.py</code></td></tr>
+    <tr><td>CI jobs</td><td>Everything above, on every push</td><td><code>.github/workflows/ci.yml</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="host-tests">Host unit tests</h2>
+
+<pre><code class="language-sh">cargo test --locked --lib --target x86_64-unknown-linux-gnu
+</code></pre>
+
+<p>
+  There are <strong>177</strong> test functions across the library modules. They run against
+  the same code the firmware ships, compiled for the host — which is why pure logic is kept in
+  <code>src/lib.rs</code> modules rather than buried in the binary.
+</p>
+
+<p>
+  A test that touches a shared static takes a global lock, so the suite is deterministic even
+  when the test runner uses threads.
+</p>
+
+<h2 id="boot-tests">Boot tests</h2>
+
+<table>
+  <thead><tr><th>Script</th><th>What it boots and checks</th></tr></thead>
+  <tbody>
+    <tr><td><code>smoke.py</code></td><td>Builds and boots the model-optional image; the prompt arrives and inference answers.</td></tr>
+    <tr><td><code>model_discovery_boot.py</code></td><td>User models are found, selected, and the fail-closed interlock holds.</td></tr>
+    <tr><td><code>interrupts_boot.py</code></td><td>The timer advances; each recoverable fault is reported and resumed; <code>#GP</code> stops the machine.</td></tr>
+    <tr><td><code>memory_boot.py</code></td><td>Frames are aligned, distinct, cleared; the pool returns to full size; the heap accounts for every byte.</td></tr>
+    <tr><td><code>paging_boot.py</code></td><td>CR3 changed; the guard is absent and the stack above it is mapped; touching the guard faults.</td></tr>
+    <tr><td><code>acpi_boot.py</code></td><td>The root pointer came from the configuration table; the walk finds the tables a q35 publishes.</td></tr>
+    <tr><td><code>mmio_boot.py</code></td><td>Windows are marked uncached in the live tables; the guard is undisturbed.</td></tr>
+    <tr><td><code>pci_boot.py</code></td><td>The window is mapped; a host bridge answers at <code>00:00.0</code>; a second scan matches.</td></tr>
+    <tr><td><code>nic_boot.py</code></td><td>Boots twice: with an e1000, and with no NIC at all.</td></tr>
+    <tr><td><code>tcp_boot.py</code></td><td>The TCP state-machine walk and the endpoint table, step by step.</td></tr>
+    <tr><td><code>hardware_boot.py</code></td><td>PCI inventory and firmware graphics on two virtual adapters.</td></tr>
+    <tr><td><code>gateway_boot.py</code></td><td>The gateway and the client against a booted guest.</td></tr>
+    <tr><td><code>qwen_boot.py</code></td><td>Downloads the checkpoint, converts it, boots and requests a reply.</td></tr>
+    <tr><td><code>sandbox_live.py</code></td><td>An actual isolated shell through HTTPS.</td></tr>
+    <tr><td><code>check_references.py</code></td><td>Every cross-module reference resolves before anything compiles.</td></tr>
+    <tr><td><code>test_client.py</code>, <code>test_gateway.py</code>, <code>test_model_tool.py</code></td><td>Gateway, client and model converter validation.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="the-reference-gate">The reference gate</h2>
+
+<p>
+  <code>tests/check_references.py</code> runs <em>before</em> the compiler. It reads every
+  module and confirms that each cross-module reference resolves: 38 files, 24 library modules,
+  13 binary modules.
+</p>
+
+<pre><code class="language-text">checked 38 files, 23 library modules and 13 binary modules: every cross-module reference resolves
+</code></pre>
+
+<p>
+  It is cheap, it catches name-resolution mistakes before a full compile, and it was verified
+  by deliberately breaking a reference and confirming it fails.
+</p>
+
+<h2 id="ci">The CI jobs</h2>
+
+<table>
+  <thead><tr><th>Job</th><th>Steps</th><th>Timeout</th><th>What it proves</th></tr></thead>
+  <tbody>
+    <tr><td><code>verify</code></td><td>29</td><td>20 min</td><td>Reference gate, unit tests, every boot test</td></tr>
+    <tr><td><code>qwen-boot</code></td><td>11</td><td>55 min</td><td>Real Qwen inference, the USB image, mTLS completion</td></tr>
+    <tr><td><code>sandbox-api</code></td><td>5</td><td>15 min</td><td>An isolated shell through HTTPS</td></tr>
+  </tbody>
+</table>
+
+<p>
+  The workflow is <code>Bedrock verification</code>, triggered on push, pull request and manual
+  dispatch.
+</p>
+
+<h2 id="writing-a-test">Writing a new test</h2>
+
+<ol>
+  <li>Put the pure logic in a <code>src/lib.rs</code> module and add a <code>#[test]</code> next to it.</li>
+  <li>Add a boot assertion to the relevant <code>tests/*_boot.py</code> script.</li>
+  <li>Add the step to <code>.github/workflows/ci.yml</code>.</li>
+  <li>Run <code>python3 tests/check_references.py</code> and <code>python3 -m py_compile tests/*.py</code>.</li>
+</ol>
+
+<div class="callout">
+  <h3>Tests are the specification here</h3>
+  <p>
+    Several bugs in this repository were found by a test that asserted something the code did
+    not do — and in more than one case the test was right and the code was wrong. A failing
+    test is evidence; treat it as such.
+  </p>
+</div>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

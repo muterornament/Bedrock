@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build and run — Bedrock</title>
+<meta name="description" content="Bedrock builds with the stable Rust toolchain and boots under QEMU with OVMF. There is no package to install beyond those, because the crate has no dependencies. Requirements Tool ">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Build and run — Bedrock">
+<meta property="og:description" content="Bedrock builds with the stable Rust toolchain and boots under QEMU with OVMF. There is no package to install beyond those, because the crate has no dependencies. Requirements Tool ">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html" class="active" aria-current="page">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Getting started</span><span>/</span><span aria-current="page">Build and run</span></nav>
+    <article class="prose">
+<h1>Build and run</h1>
+
+<p class="lede">
+  Bedrock builds with the stable Rust toolchain and boots under QEMU with OVMF. There is no
+  package to install beyond those, because the crate has no dependencies.
+</p>
+
+<h2 id="requirements">Requirements</h2>
+
+<table>
+  <thead><tr><th>Tool</th><th>Used for</th><th>Install</th></tr></thead>
+  <tbody>
+    <tr><td>Rust (stable)</td><td>Building the kernel and running host tests</td><td><code>rustup</code></td></tr>
+    <tr><td><code>x86_64-unknown-uefi</code> target</td><td>The firmware executable</td><td><code>rustup target add x86_64-unknown-uefi</code></td></tr>
+    <tr><td>QEMU (<code>qemu-system-x86_64</code>)</td><td>The machine the tests boot</td><td><code>apt install qemu-system-x86</code></td></tr>
+    <tr><td>OVMF firmware</td><td>UEFI on QEMU</td><td><code>apt install ovmf</code></td></tr>
+    <tr><td>Python 3</td><td>Test harnesses, gateway, model converter</td><td>Usually present</td></tr>
+  </tbody>
+</table>
+
+<h2 id="clone">Clone and build</h2>
+
+<pre><code class="language-sh">git clone https://github.com/muterornament/Bedrock.git
+cd Bedrock
+
+# The repository pins the target in rust-toolchain.toml, so cargo
+# builds for x86_64-unknown-uefi by default.
+cargo build --release
+
+# Host unit tests run against the same modules, compiled for the host.
+cargo test --lib --target x86_64-unknown-linux-gnu
+</code></pre>
+
+<div class="callout">
+  <h3>Why two targets?</h3>
+  <p>
+    The kernel is built for <code>x86_64-unknown-uefi</code>; the unit tests are built for the
+    host. Both compile the same <code>src/lib.rs</code> modules. Pure logic — ring arithmetic,
+    checksums, the TCP state machine, the heap — lives in the library so it can be tested
+    without an emulator, and the same code is shipped in the firmware image.
+  </p>
+</div>
+
+<h2 id="run-in-qemu">Run in QEMU</h2>
+
+<pre><code class="language-sh">bash scripts/run.sh
+</code></pre>
+
+<p>
+  <code>scripts/run.sh</code> builds the image, assembles a FAT ESP directory with the
+  executable, and starts QEMU with a serial console attached to your terminal. When the boot
+  finishes you get a <code>bedrock&gt;</code> prompt.
+</p>
+
+<h3>Useful environment variables</h3>
+
+<table>
+  <thead><tr><th>Variable</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>BEDROCK_NIC=e1000</code></td><td>Adds an emulated Intel e1000 controller. The default is <code>-net none</code>.</td></tr>
+    <tr><td><code>BEDROCK_NIC=virtio</code></td><td>Adds a virtio-net controller instead.</td></tr>
+    <tr><td><code>RAM=1536M</code></td><td>Guest memory size. Larger is needed for the Qwen model.</td></tr>
+    <tr><td><code>BEDROCK_ACCEL=kvm</code></td><td>Use hardware acceleration when available.</td></tr>
+  </tbody>
+</table>
+
+<p>
+  The default machine boots with no network device, so every test that does not ask for a NIC
+  runs on exactly the same machine it always has.
+</p>
+
+<h2 id="first-commands">First commands</h2>
+
+<pre><code class="language-text">bedrock&gt; info
+OK cpu=GenuineIntel uefi-memory-bytes=214921216 regions=10
+
+bedrock&gt; model
+OK model=default inputs=2 hidden=2 outputs=2
+
+bedrock&gt; infer -128 127
+OK class=1 scores=1,2
+
+bedrock&gt; frames
+OK frames total=52471 used=11 free=52460 total_bytes=214921216 free_bytes=214876160
+</code></pre>
+
+<p>
+  <code>infer</code> takes one decimal integer per input in the range &minus;128 to 127. The
+  reply is the winning class and the raw output accumulators; the class is the lowest index
+  with the maximum score.
+</p>
+
+<h2 id="models-on-a-usb">Put your own model on a USB volume</h2>
+
+<p>
+  Bedrock does not require a model to be embedded in the firmware. On a writable UEFI boot
+  volume, place the executable and your model files in this layout:
+</p>
+
+<pre><code class="language-text">EFI/
+  BOOT/
+    BOOTX64.EFI
+    MODELS/
+      classifier.brm
+      my-model.brq
+      another-model.gguf
+</code></pre>
+
+<p>
+  Bedrock discovers compatible <code>BRM1</code> and <code>BRQ1</code> files at boot, reports
+  unsupported formats rather than ignoring them, and lets you pick one with
+  <code>models</code> and <code>use &lt;id|filename&gt;</code>. No Qwen weights are embedded in
+  the firmware; the pinned Qwen CI fixture is optional.
+</p>
+
+<pre><code class="language-sh"># For QEMU, put the files under the ESP directory:
+mkdir -p target/esp/EFI/BOOT/MODELS
+cp my-model.brq target/esp/EFI/BOOT/MODELS/
+RAM=1536M bash scripts/run.sh --headless
+
+# Or build a writable GPT/FAT32 disk image:
+bash scripts/build_models_usb.sh
+bash scripts/build_models_usb.sh /path/to/classifier.brm /path/to/model.brq
+</code></pre>
+
+<p>
+  See <a href="models.html">Models</a> for the file formats and the fail-closed interlock.
+</p>
+
+<h2 id="boot-usb-image">Build a bootable USB image</h2>
+
+<pre><code class="language-sh">bash scripts/build_usb.sh
+</code></pre>
+
+<p>
+  This produces a raw GPT/FAT32 disk image containing the EFI executable. Write it to a spare
+  USB drive with a raw-image writer (Rufus in DD mode, or balenaEtcher), verify the checksum
+  first, and boot from the one-time boot menu. The image is an IMG, not a bootable optical
+  ISO.
+</p>
+
+<div class="callout callout-warn">
+  <h3>Before you flash</h3>
+  <p>
+    Writing the image erases the whole drive. Back it up. Select the spare USB drive, not your
+    system disk. Disable Secure Boot only if the unsigned developer image is blocked, and
+    restore your firmware settings afterwards.
+  </p>
+</div>
+
+<h2 id="https-gateway">Optional: the HTTPS gateway</h2>
+
+<p>
+  The kernel speaks a serial protocol. If you want an HTTP client to talk to it, run the
+  companion gateway on a <em>separate</em> machine that shares the serial line with QEMU.
+  The gateway is Python, does the tokenizer work, and speaks TLS.
+</p>
+
+<pre><code class="language-sh">python3 scripts/gateway.py --help
+</code></pre>
+
+<p>
+  Read <a href="api.html">HTTPS gateway API</a> before exposing it anywhere. The short
+  version: it is a development server, not audited ingress, and the serial transport is
+  unauthenticated.
+</p>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+
+<table>
+  <thead><tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>No prompt, QEMU exits at once</td>
+      <td>OVMF path is wrong</td>
+      <td>Install <code>ovmf</code>; check the firmware path in <code>scripts/run.sh</code>.</td>
+    </tr>
+    <tr>
+      <td>No serial output at all</td>
+      <td>The ESP was not rebuilt</td>
+      <td>Re-run <code>scripts/run.sh</code>; it rebuilds the ESP directory.</td>
+    </tr>
+    <tr>
+      <td><code>ERR cpu-exception</code> then a halt</td>
+      <td>A fault that implicates kernel state</td>
+      <td>That is by design. The register dump names the vector and the RIP.</td>
+    </tr>
+    <tr>
+      <td><code>ERR request unknown-command</code></td>
+      <td>Typo in the command</td>
+      <td><code>help</code> prints the list.</td>
+    </tr>
+    <tr>
+      <td>Model not listed by <code>models</code></td>
+      <td>Wrong directory or unsupported format</td>
+      <td>Files must be under <code>EFI/BOOT/MODELS/</code>. Unsupported files are reported.</td>
+    </tr>
+    <tr>
+      <td><code>ERR safety-locked</code></td>
+      <td>The thermal or operator interlock tripped</td>
+      <td><code>safety</code> shows the state; <code>safety stop</code> engages the lock deliberately.</td>
+    </tr>
+  </tbody>
+</table>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

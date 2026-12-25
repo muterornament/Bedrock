@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Networking — Bedrock</title>
+<meta name="description" content="Bedrock has a network driver and a TCP/IP stack written from the datasheets: an Intel e1000 driven through its register window, then ARP, IPv4, ICMP, UDP and TCP layered above it. ">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Networking — Bedrock">
+<meta property="og:description" content="Bedrock has a network driver and a TCP/IP stack written from the datasheets: an Intel e1000 driven through its register window, then ARP, IPv4, ICMP, UDP and TCP layered above it. ">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html" class="active" aria-current="page">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Subsystems</span><span>/</span><span aria-current="page">Networking</span></nav>
+    <article class="prose">
+<h1>Networking</h1>
+
+<p class="lede">
+  Bedrock has a network driver and a TCP/IP stack written from the datasheets: an Intel e1000
+  driven through its register window, then ARP, IPv4, ICMP, UDP and TCP layered above it.
+</p>
+
+<h2 id="the-driver">The e1000 driver</h2>
+
+<p>
+  Finding a NIC is a class-code search: base class <code>0x02</code>, subclass <code>0x00</code>
+  for Ethernet. The first one found has its first base address register read and its register
+  window mapped uncached.
+</p>
+
+<pre><code class="language-text">bedrock&gt; pci-network address=00:02.0 vendor=0x8086 device=0x100e interface=00 bar=memory bar-address=0x81080000 mapped=true
+OK nic-status value=0x80080783 link-up=true init-done=true
+OK nic-mac address=52:54:00:12:34:56 valid=true local=true registers=0x12005452/0x80005634
+</code></pre>
+
+<p>
+  The station address is read before anything is written to the device. It proves three
+  things at once: the BAR points at the device, the window is mapped, and the register layout
+  is the one expected. A wrong window answers with all ones; the wrong register answers with
+  something that is not a station address.
+</p>
+
+<h2 id="rings">Descriptor rings</h2>
+
+<p>
+  The controller reads and writes fixed 16-byte descriptors in a ring, and the driver's only
+  job is to move two indices: the device owns everything between head and tail, the driver owns
+  the rest.
+</p>
+
+<pre><code class="language-text">        head                 tail
+         ▼                    ▼
+   [ D ][ D ][ D ][   ][   ][   ]
+    ▲_______________▲
+      device owns    driver owns
+</code></pre>
+
+<p>
+  That arithmetic is where a ring driver usually breaks — an off-by-one wraps a packet onto a
+  descriptor still in flight — so it lives in <code>src/net.rs</code> as plain data with no
+  register access, and is tested on the host. One slot is always left empty, which is what
+  tells a full ring from an empty one when both indices are equal.
+</p>
+
+<h2 id="reset">A guarded reset</h2>
+
+<p>
+  The first write the kernel makes to the device is the reset, and it is guarded twice: it
+  only runs once the station address has been read back correctly, and the poll is bounded, so
+  a controller that never finishes costs a message rather than the machine. The controller
+  reloads its address from EEPROM during reset, so reading it back afterwards is a direct check
+  that the reset happened.
+</p>
+
+<h2 id="arp">ARP and the neighbour table</h2>
+
+<p>
+  Without a cache, every exchange would start by asking the link who owns an address and then
+  throw the answer away. The neighbour table remembers it.
+</p>
+
+<p>
+  It is deliberately fixed-size and linear: eight entries, scanned in order. A hash table would
+  be faster and would need an allocator, a resize path and a worse worst case. Eviction is by
+  age, and a free slot is always used before anything is evicted.
+</p>
+
+<pre><code class="language-text">bedrock&gt; neighbours
+OK neighbour lookup ip=10.0.2.2 hit=false
+OK arp-request target=10.0.2.2 source=10.0.2.15
+</code></pre>
+
+<h2 id="ipv4-icmp">IPv4 and ICMP</h2>
+
+<p>
+  The IPv4 parser trusts nothing: a frame that is short, is not IPv4, has a header too small
+  for an address, is not ICMP, has a bad header checksum, has a bad message checksum, or
+  declares a length past the end of the frame is rejected.
+</p>
+
+<p>
+  The internet checksum is the one's-complement sum of 16-bit words with the carry folded
+  back in, computed over the header and over the message separately.
+</p>
+
+<h2 id="udp">UDP</h2>
+
+<p>
+  UDP's checksum is the part implementations get wrong. It covers not just the datagram but a
+  pseudo-header built from the IPv4 addresses, the protocol number and the length — so it
+  cannot be computed from the datagram alone, and one that ignores the pseudo-header is
+  self-consistent and rejected by every peer.
+</p>
+
+<p>
+  The datagram is validated locally by parsing back the exact bytes about to leave with the
+  same checks a receiver applies, then handed to the controller.
+</p>
+
+<h2 id="tcp">TCP</h2>
+
+<p>
+  TCP is the first layer where a mistake is not a wrong checksum but a connection that never
+  opens. Two specific things cause that:
+</p>
+
+<div class="callout">
+  <h3>Sequence arithmetic wraps</h3>
+  <p>
+    Sequence numbers are 32-bit and compare modulo 2<sup>32</sup>, so <code>a &lt; b</code> is
+    wrong across the wrap: <code>0xffff_fff0</code> comes before <code>0x0000_0010</code> in a
+    live connection. Every comparison goes through <code>before</code>, which uses the RFC 1982
+    rule and treats an exact half-space distance as ambiguous rather than guessing.
+  </p>
+</div>
+
+<div class="callout">
+  <h3>Transitions are conditional</h3>
+  <p>
+    A SYN-ACK only completes the open if it acknowledges the exact sequence number the SYN
+    consumed. A bare ACK in that state is not a slow handshake, it is a reset.
+  </p>
+</div>
+
+<p>
+  The module covers an active open, both halves of a close, the case where the peer's FIN
+  arrives before ours is acknowledged, and reset from any state. It does not model
+  simultaneous opens, retransmission or the TIME-WAIT timer, and says so rather than
+  pretending otherwise.
+</p>
+
+<pre><code class="language-text">bedrock&gt; tcp
+OK tcp-step step=1 name=open state=SynSent action=send
+OK tcp-step step=2 name=syn-ack state=Established action=established
+OK tcp-step step=3 name=data state=Established action=send
+OK tcp-step step=4 name=close state=FinWait1 action=send
+OK tcp-step step=5 name=fin-ack state=FinWait2 action=none
+OK tcp-step step=6 name=fin state=TimeWait action=send
+OK tcp-self-test steps=6 final=TimeWait receive-next=5012 send-next=1002
+</code></pre>
+
+<p>
+  The header layout, the checksum and the state machine are pure, so they are tested on the
+  host — and the same walk runs on every boot, driven by hand-built segments, so the tests and
+  the shipped code cannot drift apart.
+</p>
+
+<h2 id="sockets">The endpoint table</h2>
+
+<p>
+  Frames are classified, but something has to own a port. The endpoint table is a fixed array
+  of eight endpoints, each either bound to a local port or connected to one peer.
+</p>
+
+<p>
+  The matching rule is the part worth being explicit about. A bound endpoint takes traffic
+  from any peer on its port; a connected one takes traffic only from the peer it was connected
+  to. <strong>When both exist on the same port the specific one wins</strong> — otherwise a
+  connected socket would keep receiving datagrams addressed to somebody else.
+</p>
+
+<pre><code class="language-text">bedrock&gt; sockets
+OK sockets open=1 bound=1 connected=0 binds=1 matches=2 misses=1
+</code></pre>
+
+<h2 id="status">What works, and what does not</h2>
+
+<table>
+  <thead><tr><th>Layer</th><th>State</th><th>Evidence</th></tr></thead>
+  <tbody>
+    <tr><td>e1000 discovery, MAC, reset</td><td>Working</td><td>Boot log on a QEMU e1000</td></tr>
+    <tr><td>Transmit ring</td><td>Working</td><td>Descriptor completes, ring head advances</td></tr>
+    <tr><td>Receive ring</td><td>Programmed and enabled</td><td>Registers read back correctly</td></tr>
+    <tr><td>ARP</td><td><strong>No reply yet</strong></td><td>Request leaves; nothing returns</td></tr>
+    <tr><td>IPv4 / ICMP / UDP / TCP</td><td>Pure logic tested on the host</td><td>177 unit tests, boot self-tests</td></tr>
+    <tr><td>Live TCP connection</td><td>Not yet</td><td>No retransmission or timers</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <h3>The honest status of ARP</h3>
+  <p>
+    The ARP probe times out. The evidence says the frame leaves the controller — the transmit
+    descriptor completes and the ring head advances — and that the receive ring is enabled,
+    correctly based, and promiscuous, yet no frame ever arrives. That points at the peer or
+    the emulated network rather than the driver, but it is not yet proven.
+  </p>
+</div>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation maintenance — Bedrock</title>
+<meta name="description" content="This site is generated, not hand-written. This page explains how to change it and how to check that a change is correct. How it is built build_site.py reads content.py and writes e">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Documentation maintenance — Bedrock">
+<meta property="og:description" content="This site is generated, not hand-written. This page explains how to change it and how to check that a change is correct. How it is built build_site.py reads content.py and writes e">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html" class="active" aria-current="page">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Project</span><span>/</span><span aria-current="page">Documentation maintenance</span></nav>
+    <article class="prose">
+<h1>Documentation maintenance</h1>
+
+<p class="lede">
+  This site is generated, not hand-written. This page explains how to change it and how to
+  check that a change is correct.
+</p>
+
+<h2 id="how-it-is-built">How it is built</h2>
+
+<pre><code class="language-text">docs/
+  index.html, *.html        generated pages — do not edit by hand
+  assets/site.css           the stylesheet
+  assets/site.js            theme, search, TOC, copy buttons, diagrams
+  assets/search-index.js    generated by the build
+  _tools/content.py         the page content (HTML fragments)
+  _tools/build_site.py      the generator
+</code></pre>
+
+<p>
+  <code>build_site.py</code> reads <code>content.py</code> and writes every page plus the
+  search index. There is no framework, no npm install and no network access: the output is
+  plain HTML, one stylesheet and one script, so it opens correctly from a <code>file://</code>
+  URL as well as from a web server.
+</p>
+
+<h2 id="rebuilding">Rebuilding</h2>
+
+<pre><code class="language-sh">python3 docs/_tools/build_site.py
+</code></pre>
+
+<p>
+  It is idempotent. It overwrites only the files it owns.
+</p>
+
+<h2 id="editing-a-page">Editing a page</h2>
+
+<ol>
+  <li>Open <code>docs/_tools/content.py</code>.</li>
+  <li>Find the page by its key, e.g. <code>PAGES["memory.html"]</code>.</li>
+  <li>Edit the HTML fragment.</li>
+  <li>Run the generator.</li>
+  <li>Check the page in a browser.</li>
+</ol>
+
+<p>
+  The navigation is the <code>NAV</code> list at the top of the same file: a list of
+  <code>(group, [(url, title), ...])</code>. Adding an entry there adds it to the sidebar, the
+  breadcrumb and the search index.
+</p>
+
+<h2 id="conventions">Conventions</h2>
+
+<ul>
+  <li>Every page starts with a <code>&lt;p class="lede"&gt;</code> summary.</li>
+  <li>Headings are <code>h2</code> for sections and <code>h3</code> for subsections — the table
+  of contents is generated from those two levels.</li>
+  <li>Code blocks carry a language class: <code>language-sh</code>, <code>language-rust</code>,
+  <code>language-text</code>, <code>language-json</code>, <code>language-toml</code>.</li>
+  <li>Use <code>&lt;div class="callout"&gt;</code> for a note and
+  <code>&lt;div class="callout callout-warn"&gt;</code> for a warning.</li>
+  <li>Use <code>&lt;div class="diagram"&gt;</code> with <code>data-detail</code> buttons for an
+  interactive diagram.</li>
+</ul>
+
+<h2 id="checking">Checking a change</h2>
+
+<pre><code class="language-sh">python3 docs/_tools/build_site.py          # rebuild
+python3 docs/_tools/verify_site.py         # links, anchors, structure
+</code></pre>
+
+<p>
+  <code>verify_site.py</code> checks that every internal link and anchor resolves, that every
+  page has a title, a description and a lede, that the navigation covers every page, and that
+  the search index is present.
+</p>
+
+<h2 id="deploying">Deploying</h2>
+
+<p>
+  The output is static files. Any static host works. GitHub Pages, from the
+  <code>docs/</code> directory on <code>main</code>:
+</p>
+
+<ol>
+  <li>Open the repository settings.</li>
+  <li>Go to <strong>Pages</strong>.</li>
+  <li>Choose <strong>Deploy from a branch</strong>.</li>
+  <li>Select branch <code>main</code> and folder <code>/docs</code>.</li>
+  <li>Save.</li>
+</ol>
+
+<p>
+  Because every link is relative, the site also works from a subdirectory or a
+  <code>file://</code> URL with no configuration.
+</p>
+
+<h2 id="keeping-it-true">Keeping it true</h2>
+
+<div class="callout callout-warn">
+  <h3>Documentation that lies is worse than none</h3>
+  <p>
+    When a change makes a sentence here false, fix the sentence in the same commit. The
+    repository's own README has been corrected this way several times: "still outstanding: the
+    NIC driver" appeared in three places and was removed from each as the driver landed.
+  </p>
+</div>
+
+<ul>
+  <li>Counts in the introduction — files, lines, tests, commits — are checked against the
+  repository.</li>
+  <li>Command names and reply formats come from <code>src/main.rs</code>.</li>
+  <li>Limits and statuses come from the tests and the CI logs.</li>
+  <li>If something is not finished, say so plainly.</li>
+</ul>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

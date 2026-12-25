@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serial commands — Bedrock</title>
+<meta name="description" content="Everything the kernel can do is one line of ASCII on COM1. This page is the complete reference: every command, what it does, and what it answers. The line protocol Send one ASCII c">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Serial commands — Bedrock">
+<meta property="og:description" content="Everything the kernel can do is one line of ASCII on COM1. This page is the complete reference: every command, what it does, and what it answers. The line protocol Send one ASCII c">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem('bedrock-theme');if(t)document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark" aria-hidden="true">B</span>
+    <span class="brand-name">Bedrock</span>
+    <span class="brand-tag">docs</span>
+  </a>
+  <nav class="topnav" aria-label="Primary">
+    <a href="index.html">Documentation</a>
+    <a href="getting-started.html">Tutorials</a>
+    <a href="commands.html">Reference</a>
+    <a class="gh" href="https://github.com/muterornament/Bedrock" rel="noopener">GitHub</a>
+  </nav>
+  <div class="topbar-actions">
+    <button class="icon-btn" id="search-open" aria-label="Search documentation (Ctrl+K)">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <span class="kbd-hint">Ctrl K</span>
+    </button>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle colour theme">
+      <svg class="sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M16.4 3.6l-2.1 2.1M5.7 14.3l-2.1 2.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 12.5A7 7 0 1 1 7.5 4a5.5 5.5 0 0 0 8.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" aria-label="Documentation"><div class="nav-group"><div class="nav-group-title">Overview</div><ul><li><a href="index.html">Introduction</a></li><li><a href="architecture.html">Architecture</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Getting started</div><ul><li><a href="getting-started.html">Build and run</a></li><li><a href="commands.html" class="active" aria-current="page">Serial commands</a></li><li><a href="protocol.html">Wire protocol</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Subsystems</div><ul><li><a href="memory.html">Memory and paging</a></li><li><a href="interrupts.html">Interrupts and faults</a></li><li><a href="networking.html">Networking</a></li><li><a href="models.html">Models</a></li><li><a href="hardware.html">Hardware and graphics</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul><li><a href="api.html">HTTPS gateway API</a></li><li><a href="testing.html">Testing and CI</a></li><li><a href="security.html">Security and limits</a></li><li><a href="glossary.html">Glossary</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Project</div><ul><li><a href="contributing.html">Contributing</a></li><li><a href="maintenance.html">Documentation maintenance</a></li></ul></div></nav>
+    <div class="sidebar-foot">
+      <a href="https://github.com/muterornament/Bedrock" rel="noopener">Source on GitHub</a>
+      <span>MIT licensed</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <main class="content" id="main">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Getting started</span><span>/</span><span aria-current="page">Serial commands</span></nav>
+    <article class="prose">
+<h1>Serial commands</h1>
+
+<p class="lede">
+  Everything the kernel can do is one line of ASCII on COM1. This page is the complete
+  reference: every command, what it does, and what it answers.
+</p>
+
+<h2 id="the-line-protocol">The line protocol</h2>
+
+<p>
+  Send one ASCII command ending in LF, CR or CRLF, then wait for the next
+  <code>bedrock&gt;</code> prompt before sending another. Responses are one line beginning
+  with <code>OK</code> or <code>ERR</code>. Empty lines produce only the prompt. The service
+  does not echo request characters.
+</p>
+
+<p>
+  The maximum request line is <code>5 + MAX_MODEL_BYTES * 2</code> bytes excluding the
+  terminator, which is how a hex-encoded model of the maximum size fits. An overlong line is
+  discarded through the next terminator rather than truncated.
+</p>
+
+<h2 id="diagnostics">Diagnostics</h2>
+
+<table>
+  <thead><tr><th>Command</th><th>What it reports</th></tr></thead>
+  <tbody>
+    <tr><td><code>help</code></td><td>The command list.</td></tr>
+    <tr><td><code>info</code></td><td>CPU vendor, UEFI conventional memory bytes and region count.</td></tr>
+    <tr><td><code>cpu</code></td><td>CPUID features: SSE2, SSE4, XSAVE, AVX, AVX2, AVX-512F.</td></tr>
+    <tr><td><code>backend</code>, <code>backend cpu</code></td><td>The CPU inference backend actually in use.</td></tr>
+    <tr><td><code>backend gpu</code></td><td>Refuses an unavailable GPU backend rather than silently falling back.</td></tr>
+    <tr><td><code>hardware</code></td><td>Every PCI function: IDs, vendors, bus location, class, raw BARs.</td></tr>
+    <tr><td><code>gpu</code></td><td>Display/3D and processing-accelerator devices only.</td></tr>
+    <tr><td><code>display</code></td><td>GOP resolution, pixel format, stride, framebuffer and the BLT probe result.</td></tr>
+  </tbody>
+</table>
+
+<h3>Example</h3>
+<pre><code class="language-text">bedrock&gt; hardware
+OK hardware pci=uefi-pci-io devices=6 handles=6 errors=0 display=uefi-gop accelerators=1
+OK pci-device address=00:00.0 vendor=0x8086 device=0x29c0 class=06/00 interface=00 header=0
+OK pci-device address=00:02.0 vendor=0x8086 device=0x100e class=02/00 interface=00 header=0
+</code></pre>
+
+<h2 id="models">Models and inference</h2>
+
+<table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>models</code></td><td>Lists the discovered model catalog and marks the active entry.</td></tr>
+    <tr><td><code>use &lt;id|filename&gt;</code></td><td>Selects a catalog entry by index or by file name.</td></tr>
+    <tr><td><code>model</code></td><td>The active model's dimensions and size.</td></tr>
+    <tr><td><code>infer &lt;i8...&gt;</code></td><td>Runs one classification. The input count must match the model.</td></tr>
+    <tr><td><code>generate &lt;count&gt; &lt;token ids...&gt;</code></td><td>Runs the transformer path for <code>count</code> new tokens.</td></tr>
+    <tr><td><code>load &lt;hex&gt;</code></td><td>Decodes hex, validates a complete BRM1 binary, then activates it.</td></tr>
+    <tr><td><code>reset</code></td><td>Restores the built-in default model.</td></tr>
+    <tr><td><code>safety</code></td><td>Reports the fail-closed interlock state.</td></tr>
+    <tr><td><code>safety stop</code></td><td>Engages the operator stop. Inference is refused until reboot.</td></tr>
+  </tbody>
+</table>
+
+<h3>Inference replies</h3>
+<pre><code class="language-text">bedrock&gt; infer -128 127
+OK class=1 scores=1,2
+
+bedrock&gt; infer 1 2 3
+ERR request input-count
+</code></pre>
+
+<p>
+  A malformed or oversized request never changes the active model. Input values must be
+  decimal integers from &minus;128 through 127.
+</p>
+
+<h2 id="memory">Memory</h2>
+
+<table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>frames</code></td><td>Frame allocator totals: total, used, free, bytes.</td></tr>
+    <tr><td><code>frames test</code></td><td>Allocates and releases four frames, checking alignment and zeroing.</td></tr>
+    <tr><td><code>frames &lt;n&gt;</code></td><td>Self-test with <code>n</code> frames (bounded).</td></tr>
+    <tr><td><code>heap</code></td><td>Heap size, allocated, available, peak and block count.</td></tr>
+    <tr><td><code>alloc &lt;bytes&gt;</code></td><td>Allocates and frees a block of that size through <code>GlobalAlloc</code>.</td></tr>
+    <tr><td><code>dma</code></td><td>The contiguous device pool: base, size, used, available, failures.</td></tr>
+    <tr><td><code>paging</code></td><td>Page-table windows, identity bytes, guard address, CR3.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="interrupts-and-faults">Interrupts and faults</h2>
+
+<table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>ticks</code></td><td>Current tick count, milliseconds, programmed rate and divisor.</td></tr>
+    <tr><td><code>irq</code></td><td>Timer vector, PIC masks, whether a recovery point is armed.</td></tr>
+    <tr><td><code>fault divide</code></td><td>Raises <code>#DE</code> — recovered, request abandoned.</td></tr>
+    <tr><td><code>fault breakpoint</code></td><td>Raises <code>#BP</code> — recovered.</td></tr>
+    <tr><td><code>fault overflow</code></td><td>Raises <code>#OF</code> — recovered.</td></tr>
+    <tr><td><code>fault opcode</code></td><td>Raises <code>#UD</code> — recovered.</td></tr>
+    <tr><td><code>fault protection</code></td><td>Raises <code>#GP</code> — <strong>halts</strong>, by design.</td></tr>
+    <tr><td><code>fault guard</code></td><td>Touches the guard page — <code>#PF</code>, halts.</td></tr>
+  </tbody>
+</table>
+
+<h3>What a recovered fault looks like</h3>
+<pre><code class="language-text">bedrock&gt; fault divide
+ERR cpu-exception vector=0 name=divide-error error=0x0 rip=0xe057b3d cs=0x8 rflags=0x10246 rsp=0xe244440
+OK fault-recovered vector=0 name=divide-error action=resume saved-rsp=0xe244440 return=0xe05464f
+OK fault-recovered action=request-abandoned
+bedrock&gt;
+</code></pre>
+
+<p>
+  The prompt returns and the service keeps answering. See
+  <a href="interrupts.html">Interrupts and faults</a> for the mechanism.
+</p>
+
+<h2 id="devices">Devices and network</h2>
+
+<table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>acpi</code></td><td>RSDP revision and root, every table signature and length, MADT and MCFG details.</td></tr>
+    <tr><td><code>mmio</code></td><td>The device windows marked uncached, with base and size.</td></tr>
+    <tr><td><code>pci</code></td><td>Native PCIe scan through the ECAM window.</td></tr>
+    <tr><td><code>packets</code></td><td>Received frames by kind, with per-kind counters.</td></tr>
+    <tr><td><code>sockets</code></td><td>The endpoint table: open, bound, connected, matches, misses.</td></tr>
+    <tr><td><code>neighbours</code></td><td>The ARP cache: addresses, MACs, ages.</td></tr>
+    <tr><td><code>tcp</code></td><td>Runs the TCP state-machine walk and prints each step.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="errors">Error replies</h2>
+
+<table>
+  <thead><tr><th>Reply</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>ERR request unknown-command</code></td><td>No such command.</td></tr>
+    <tr><td><code>ERR request unknown-fault</code></td><td>No such fault kind.</td></tr>
+    <tr><td><code>ERR request input-count</code></td><td>Wrong number of inputs for the active model.</td></tr>
+    <tr><td><code>ERR request frame-count</code></td><td><code>frames &lt;n&gt;</code> outside the allowed range.</td></tr>
+    <tr><td><code>ERR request line-too-long</code></td><td>The line exceeded the maximum and was discarded.</td></tr>
+    <tr><td><code>ERR active-model-use-generate</code></td><td>The active model is a language model: use <code>generate</code>.</td></tr>
+    <tr><td><code>ERR safety-locked</code></td><td>The interlock is engaged; inference is refused.</td></tr>
+    <tr><td><code>ERR model-unavailable</code></td><td>The selected model could not be used (invalid or unsupported).</td></tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <h3>Reading a boot transcript</h3>
+  <p>
+    Every subsystem prints an <code>OK</code> line as it comes up, so a boot log reads as a
+    checklist. A missing line is the first sign that something before it failed.
+  </p>
+</div>
+
+    </article>
+    <footer class="page-foot">
+      <a class="foot-link" href="index.html">&larr; Documentation home</a>
+      <a class="foot-link" href="https://github.com/muterornament/Bedrock/issues" rel="noopener">Report an issue</a>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul id="toc-list"></ul>
+  </aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" hidden>
+  <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-row">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      <input id="search-input" type="search" placeholder="Search the documentation" autocomplete="off" aria-label="Search">
+      <button class="icon-btn" id="search-close" aria-label="Close search">&times;</button>
+    </div>
+    <ul id="search-results" class="search-results" role="listbox" aria-label="Search results"></ul>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="assets/search-index.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>
