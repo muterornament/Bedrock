@@ -194,6 +194,7 @@ pub unsafe extern "efiapi" fn efi_main(image: uefi::Handle, table: *mut uefi::Sy
                     );
                     let mut text = [0u8; 17];
                     let _ = writeln!(uart,"OK nic-mac-final address={}",mac.to_text(&mut text));
+                    nic_loopback_probe(&mut uart,address,mac);
                     if let Some(peer) = arp_probe(&mut uart,address,mac) {
                         icmp_probe(&mut uart,address,mac,peer);
                         udp_probe(&mut uart,address,mac,peer);
@@ -1409,6 +1410,76 @@ fn receive_frame(base: u64) -> Option<(usize, u64, u16)> {
 /// answering. A transmitted frame that goes nowhere is invisible, but a reply
 /// that arrives is proof the whole path works: both rings, both directions of
 /// DMA, and the framing.
+/// Write one PHY register through the management interface, bounded.
+///
+/// The interface is a command register: the write is issued and the ready bit
+/// is polled. It is bounded like every other poll in this kernel.
+fn phy_write(base: u64, phy: u32, register: u32, data: u16) -> bool {
+    let command = (data as u32) | (register << 16) | (phy << 21) | (1 << 26);
+    unsafe { write_register(base,e1000::REGISTER_MDIC,command) };
+    let mut polls = 0;
+    while polls < 1000 {
+        polls += 1;
+        if unsafe { read_register(base,e1000::REGISTER_MDIC) } & (1 << 28) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Read one PHY register, bounded. Returns nothing if the interface never
+/// becomes ready, rather than spinning.
+fn phy_read(base: u64, phy: u32, register: u32) -> Option<u16> {
+    let command = (register << 16) | (phy << 21) | (2 << 26);
+    unsafe { write_register(base,e1000::REGISTER_MDIC,command) };
+    let mut polls = 0;
+    while polls < 1000 {
+        polls += 1;
+        let value = unsafe { read_register(base,e1000::REGISTER_MDIC) };
+        if value & (1 << 28) != 0 {
+            return Some((value & 0xffff) as u16);
+        }
+    }
+    None
+}
+
+/// Does the receive ring work at all?
+///
+/// Put the PHY in loopback and send the ARP request: the controller feeds its
+/// own transmission back into its own receiver. A frame that returns proves the
+/// rings, the descriptors and the buffers are right, and that anything missing
+/// afterwards was lost beyond the device rather than inside the driver.
+fn nic_loopback_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> bool {
+    let Some(control) = phy_read(base,e1000::PHY_ADDRESS,e1000::PHY_CONTROL) else {
+        let _ = writeln!(uart,"ERR nic-loopback reason=phy-unreadable");
+        return false;
+    };
+    if !phy_write(base,e1000::PHY_ADDRESS,e1000::PHY_CONTROL,control | e1000::PHY_CONTROL_LOOPBACK) {
+        let _ = writeln!(uart,"ERR nic-loopback reason=phy-unwritable");
+        return false;
+    }
+    let mut frame = [0u8; arp::FRAME_BYTES];
+    let sent = match arp::build_request(&mut frame,mac.0,GUEST_IP,GATEWAY_IP) {
+        Some(length) => send_frame(base,&frame[..length]),
+        None => None,
+    };
+    let mut polls = 0;
+    let mut received = false;
+    while sent.is_some() && polls < ARP_POLL_LIMIT {
+        polls += 1;
+        if let Some((index,_address,_length)) = receive_frame(base) {
+            unsafe { write_register(base,e1000::REGISTER_RDT,index as u32) };
+            received = true;
+            break;
+        }
+    }
+    // Always put the PHY back the way it was found.
+    phy_write(base,e1000::PHY_ADDRESS,e1000::PHY_CONTROL,control);
+    let _ = writeln!(uart,"OK nic-loopback control={:#06x} sent={} received={} polls={}",
+        control,sent.is_some(),received,polls);
+    received
+}
+
 fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e1000::MacAddress> {
     let cache = unsafe { &mut *ptr::addr_of_mut!(NEIGHBOURS) };
     // Age once per resolve, so an entry that is never used eventually goes.

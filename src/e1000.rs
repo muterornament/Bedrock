@@ -35,6 +35,15 @@ pub const REGISTER_GPRC: u16 = 0x04074;
 /// Good packets transmitted count.
 pub const REGISTER_GPTC: u16 = 0x04080;
 
+/// Management data interface: how the PHY registers are reached.
+pub const REGISTER_MDIC: u16 = 0x0020;
+/// PHY register 0, the control register.
+pub const PHY_CONTROL: u32 = 0;
+/// The address an 8254x answers on for its PHY.
+pub const PHY_ADDRESS: u32 = 1;
+/// Loopback: the controller feeds its own transmissions back to its receiver.
+pub const PHY_CONTROL_LOOPBACK: u16 = 1 << 14;
+
 /// Receive control.
 pub const REGISTER_RCTL: u16 = 0x0100;
 
