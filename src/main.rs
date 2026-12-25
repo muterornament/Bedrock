@@ -1368,6 +1368,22 @@ fn classify_frame(bytes: &[u8], ours: [u8; 6]) -> Option<ethernet::Kind> {
 }
 
 /// Take the first descriptor the controller has filled, if any.
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// Format bytes as lowercase hex into `out`, returning how many were written.
+fn hex_prefix(bytes: &[u8], out: &mut [u8]) -> usize {
+    let mut written = 0;
+    for byte in bytes {
+        if written + 2 > out.len() {
+            break;
+        }
+        out[written] = HEX_DIGITS[(byte >> 4) as usize];
+        out[written + 1] = HEX_DIGITS[(byte & 0xf) as usize];
+        written += 2;
+    }
+    written
+}
+
 fn receive_frame(base: u64) -> Option<(usize, u64, u16)> {
     let ring = unsafe { NIC_RX_RING };
     if ring == 0 {
@@ -1441,6 +1457,26 @@ fn arp_probe(uart: &mut Serial, base: u64, mac: e1000::MacAddress) -> Option<e10
     let _ = writeln!(uart,"OK arp-request target={}.{}.{}.{} source={}.{}.{}.{}",
         GATEWAY_IP[0],GATEWAY_IP[1],GATEWAY_IP[2],GATEWAY_IP[3],
         GUEST_IP[0],GUEST_IP[1],GUEST_IP[2],GUEST_IP[3]);
+
+    // What the device transmits is the descriptor and the buffer it points at,
+    // not what this code meant to build. Read both back and print them, so a
+    // frame that is well formed in a local variable but not in DMA memory is
+    // visible rather than inferred.
+    {
+        let ring = unsafe { NIC_TX_RING };
+        let descriptor = unsafe {
+            ptr::read_volatile((ring + (slot * net::DESCRIPTOR_BYTES) as u64) as *const net::Descriptor)
+        };
+        let mut hex = [0u8; 96];
+        let mut written = 0;
+        if descriptor.address != 0 && descriptor.length >= 42 {
+            let bytes = unsafe { slice::from_raw_parts(descriptor.address as *const u8,42) };
+            written = hex_prefix(bytes,&mut hex);
+        }
+        let _ = writeln!(uart,"OK arp-frame slot={} address={:#x} length={} bytes={}",
+            slot,descriptor.address,descriptor.length,
+            core::str::from_utf8(&hex[..written]).unwrap_or("?"));
+    }
 
     let mut polls = 0;
     while polls < ARP_POLL_LIMIT {
